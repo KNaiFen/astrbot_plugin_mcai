@@ -29,8 +29,12 @@
 | `cyber_fallback_action` | `pause` | 触发上游 Cyber 安全风控时的策略：`pause` 立即暂停并通知管理员，`fallback` 通知并切换至 Cyber 退避模型继续 |
 | `cyber_provider_id` | 空 | Cyber 退避主模型提供商（OpenAI 兼容 Chat／Responses）；`cyber_fallback_action=fallback` 时必填 |
 | `cyber_reasoning_effort` | 空 | Cyber 退避主模型思考强度，留空继承提供商配置 |
+| `cyber_review_provider_id` | 空 | Cyber 退避主审核模型提供商（可选，留空默认沿用 `cyber_provider_id`；须先配置 Cyber 退避主模型） |
+| `cyber_review_reasoning_effort` | 空 | Cyber 退避主审核思考强度，留空继承审核提供商（未单独选审核模型时沿用 `cyber_reasoning_effort`） |
 | `cyber_backup_provider_id` | 空 | Cyber 退避备用模型提供商（OpenAI 兼容 Chat／Responses，不能与 Cyber 退避主模型相同，须先配置 Cyber 退避主模型） |
 | `cyber_backup_reasoning_effort` | 空 | Cyber 退避备用模型思考强度，留空继承提供商配置 |
+| `cyber_backup_review_provider_id` | 空 | Cyber 退避备用审核模型提供商（可选，留空默认沿用 `cyber_backup_provider_id`；不能与 Cyber 退避主审核模型相同） |
+| `cyber_backup_review_reasoning_effort` | 空 | Cyber 退避备用审核思考强度，留空继承备用审核提供商（未单独选备用审核模型时沿用 `cyber_backup_reasoning_effort`） |
 | `enable_cyber_prompt` | `false` | 使用 Cyber 退避模型时，是否在全部系统提示词最前方附加 `CYBER_AGENTS.md`（正常主／备模型绝不注入） |
 | `model_prices` | `[]` | 模型提供商单价，每行 `提供商ID=货币:输入:输出:缓存`；费率单位为每百万 token |
 | `task_token_limit` | `0` | 单任务输入＋输出 token 累计上限；`0` 不限 |

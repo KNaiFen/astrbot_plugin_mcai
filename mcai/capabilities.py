@@ -453,21 +453,20 @@ async def _test_slot(
     }[target]
     review_settings = (
         {review_effort_key: settings.get(review_effort_key, "")}
-        if target == "backup"
+        if target != "primary" and review_effort_key
         else {}
     )
     result = {
         "created": time.time(),
         "target": target,
         "identity": provider_identity(main, settings) if main is not None else None,
+        "review_identity": (
+            provider_identity(review, review_settings) if review is not None else None
+        ),
         "items": {},
         "settings": settings,
     }
     cyber = target.startswith("cyber_")
-    if not cyber:
-        result["review_identity"] = (
-            provider_identity(review, review_settings) if review is not None else None
-        )
     check = _make_check(result, progress, (main, review), only=only)
     main_probe = prepare(main, f"{label}能力测试")
     if main_probe is not None:
@@ -480,10 +479,18 @@ async def _test_slot(
             only=only,
         )
     if main is not None or review is not None:
+        if cyber and review is None:
+            review_probe = main_probe
+            review_effort = settings.get(review_effort_key, "") or settings.get(
+                effort_key, ""
+            )
+        else:
+            review_probe = prepare(review, f"{label}审核能力测试")
+            review_effort = settings.get(review_effort_key, "")
         await _run_review_probe(
-            main_probe if cyber else prepare(review, f"{label}审核能力测试"),
+            review_probe,
             check,
-            effort=settings.get(review_effort_key, ""),
+            effort=review_effort,
         )
     if only:
         result["items"] = {
@@ -529,19 +536,28 @@ async def test_backup_capabilities(
 
 
 async def test_cyber_capabilities(
-    provider, settings, progress, *, target, effort_key, store=None, only=None
+    provider,
+    settings,
+    progress,
+    *,
+    target,
+    effort_key,
+    review=None,
+    review_effort_key=None,
+    store=None,
+    only=None,
 ):
     label = "Cyber 退避备用模型" if target == "cyber_backup" else "Cyber 退避主模型"
-    if provider is None:
+    if provider is None and not (target == "cyber_backup" and review is not None):
         raise ValueError(f"请先选择{label}")
     return await _test_slot(
         provider,
-        None,
+        review,
         settings,
         progress,
         target=target,
         effort_key=effort_key,
-        review_effort_key=effort_key,
+        review_effort_key=review_effort_key or effort_key,
         store=store,
         only=only,
     )

@@ -24,8 +24,12 @@
   "cyber_fallback_action": {"description": "命中上游 Cyber 安全风控时的处理策略：pause（暂停并通知管理员，默认）或 fallback（通知并切换至 Cyber 退避模型继续）", "type": "string", "default": "pause", "options": ["pause", "fallback"]},
   "cyber_provider_id": {"description": "Cyber 退避主模型（仅支持 OpenAI 兼容 Chat／Responses，策略为 fallback 时生效）", "type": "string", "default": "", "_special": "select_provider"},
   "cyber_reasoning_effort": {"description": "Cyber 退避主模型思考强度，留空继承提供商；支持自定义值", "type": "string", "default": ""},
+  "cyber_review_provider_id": {"description": "Cyber 退避主审核模型（可选，留空默认沿用 Cyber 退避主模型；仅支持 OpenAI 兼容 Chat／Responses）", "type": "string", "default": "", "_special": "select_provider"},
+  "cyber_review_reasoning_effort": {"description": "Cyber 退避主审核思考强度，留空继承审核提供商配置（未单独选审核模型时沿用 Cyber 主思考强度）；仅作用于 Cyber 审核请求", "type": "string", "default": ""},
   "cyber_backup_provider_id": {"description": "Cyber 退避备用模型（可选，Cyber 主模型失败或再次触发 Cyber 时回退；仅支持 OpenAI 兼容 Chat／Responses）", "type": "string", "default": "", "_special": "select_provider"},
   "cyber_backup_reasoning_effort": {"description": "Cyber 退避备用模型思考强度，留空继承备用提供商；支持自定义值", "type": "string", "default": ""},
+  "cyber_backup_review_provider_id": {"description": "Cyber 退避备用审核模型（可选，留空默认沿用 Cyber 退避备用模型；仅支持 OpenAI 兼容 Chat／Responses）", "type": "string", "default": "", "_special": "select_provider"},
+  "cyber_backup_review_reasoning_effort": {"description": "Cyber 退避备用审核思考强度，留空继承备用审核提供商配置（未单独选备用审核模型时沿用 Cyber 备用思考强度）；仅作用于 Cyber 审核请求", "type": "string", "default": ""},
   "enable_cyber_prompt": {"description": "使用 Cyber 退避模型时，在全部系统提示词最前方附加 CYBER_AGENTS.md 运维授权说明（正常模型不附加）", "type": "bool", "default": false},
   "backup_capabilities": {"description": "备用排障能力", "type": "object", "items": {
     "enable_web_search": {"description": "启用 Responses API 托管搜索", "type": "bool", "default": false},

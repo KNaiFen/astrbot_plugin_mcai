@@ -137,9 +137,11 @@ async function loadA() {
     backup_provider_id: '不启用备用排障模型',
     backup_review_provider_id: '不启用备用审核模型',
     cyber_provider_id: '不启用 Cyber 退避主模型',
+    cyber_review_provider_id: '默认同 Cyber 退避主模型',
     cyber_backup_provider_id: '不启用 Cyber 退避备用模型',
+    cyber_backup_review_provider_id: '默认同 Cyber 退避备用模型',
   };
-  for (const name of ['provider_id', 'review_provider_id', 'backup_provider_id', 'backup_review_provider_id', 'cyber_provider_id', 'cyber_backup_provider_id']) {
+  for (const name of ['provider_id', 'review_provider_id', 'backup_provider_id', 'backup_review_provider_id', 'cyber_provider_id', 'cyber_review_provider_id', 'cyber_backup_provider_id', 'cyber_backup_review_provider_id']) {
     const select = form.elements[name];
     select.replaceChildren(new Option(emptyLabels[name], ''));
     for (const item of data.providers) {

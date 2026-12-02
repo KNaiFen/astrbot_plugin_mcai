@@ -288,9 +288,19 @@ class MCAI(Star):
                 cyber_fallback_action=config.get("cyber_fallback_action", "pause"),
                 cyber_provider_id=config.get("cyber_provider_id", ""),
                 cyber_reasoning_effort=config.get("cyber_reasoning_effort", ""),
+                cyber_review_provider_id=config.get("cyber_review_provider_id", ""),
+                cyber_review_reasoning_effort=config.get(
+                    "cyber_review_reasoning_effort", ""
+                ),
                 cyber_backup_provider_id=config.get("cyber_backup_provider_id", ""),
                 cyber_backup_reasoning_effort=config.get(
                     "cyber_backup_reasoning_effort", ""
+                ),
+                cyber_backup_review_provider_id=config.get(
+                    "cyber_backup_review_provider_id", ""
+                ),
+                cyber_backup_review_reasoning_effort=config.get(
+                    "cyber_backup_review_reasoning_effort", ""
                 ),
                 enable_cyber_prompt=config.get("enable_cyber_prompt", False),
                 backup_capabilities=config.get("backup_capabilities"),

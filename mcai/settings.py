@@ -1204,14 +1204,21 @@ class Settings:
                 "backup_provider_id",
                 "backup_review_provider_id",
                 "cyber_provider_id",
+                "cyber_review_provider_id",
                 "cyber_backup_provider_id",
+                "cyber_backup_review_provider_id",
             ):
                 if fields.get(key):
                     provider = await self.provider(fields[key])
                     if not is_supported_provider(provider):
-                        if key in ("cyber_provider_id", "cyber_backup_provider_id"):
+                        if key in (
+                            "cyber_provider_id",
+                            "cyber_review_provider_id",
+                            "cyber_backup_provider_id",
+                            "cyber_backup_review_provider_id",
+                        ):
                             raise ValueError(
-                                "Cyber 退避模型（含备用）仅支持 OpenAI 兼容 Chat／Responses 提供商"
+                                "Cyber 退避模型（含审核与备用）仅支持 OpenAI 兼容 Chat／Responses 提供商"
                             )
                         raise ValueError(
                             "排障与审核模型（含备用）仅支持 OpenAI 兼容 Chat／Responses 提供商"
@@ -1236,6 +1243,12 @@ class Settings:
                 raise ValueError(
                     "启用 Cyber 风控切换退避策略时，必须配置 Cyber 退避主模型"
                 )
+            if merged_models.get("cyber_review_provider_id") and not merged_models.get(
+                "cyber_provider_id"
+            ):
+                raise ValueError(
+                    "配置 Cyber 退避主审核模型前，必须先配置 Cyber 退避主模型"
+                )
             if merged_models.get("cyber_backup_provider_id"):
                 if not merged_models.get("cyber_provider_id"):
                     raise ValueError(
@@ -1245,6 +1258,21 @@ class Settings:
                     "cyber_provider_id"
                 ):
                     raise ValueError("Cyber 退避备用模型不能与 Cyber 退避主模型相同")
+            if merged_models.get("cyber_backup_review_provider_id"):
+                effective_cyber_review = merged_models.get(
+                    "cyber_review_provider_id"
+                ) or merged_models.get("cyber_provider_id")
+                if not effective_cyber_review:
+                    raise ValueError(
+                        "配置 Cyber 退避备用审核模型前，必须先配置 Cyber 退避主模型"
+                    )
+                if (
+                    merged_models.get("cyber_backup_review_provider_id")
+                    == effective_cyber_review
+                ):
+                    raise ValueError(
+                        "Cyber 退避备用审核模型不能与 Cyber 退避主审核模型相同"
+                    )
             async with plugin.tasks.create_lock:
                 if (
                     not 1
@@ -1292,9 +1320,19 @@ class Settings:
                     cyber_fallback_action=config.get("cyber_fallback_action", "pause"),
                     cyber_provider_id=config.get("cyber_provider_id", ""),
                     cyber_reasoning_effort=config.get("cyber_reasoning_effort", ""),
+                    cyber_review_provider_id=config.get("cyber_review_provider_id", ""),
+                    cyber_review_reasoning_effort=config.get(
+                        "cyber_review_reasoning_effort", ""
+                    ),
                     cyber_backup_provider_id=config.get("cyber_backup_provider_id", ""),
                     cyber_backup_reasoning_effort=config.get(
                         "cyber_backup_reasoning_effort", ""
+                    ),
+                    cyber_backup_review_provider_id=config.get(
+                        "cyber_backup_review_provider_id", ""
+                    ),
+                    cyber_backup_review_reasoning_effort=config.get(
+                        "cyber_backup_review_reasoning_effort", ""
                     ),
                     enable_cyber_prompt=config.get("enable_cyber_prompt", False),
                     backup_capabilities=config.get("backup_capabilities"),
@@ -1354,8 +1392,12 @@ class Settings:
                 "cyber_fallback_action": "pause",
                 "cyber_provider_id": "",
                 "cyber_reasoning_effort": "",
+                "cyber_review_provider_id": "",
+                "cyber_review_reasoning_effort": "",
                 "cyber_backup_provider_id": "",
                 "cyber_backup_reasoning_effort": "",
+                "cyber_backup_review_provider_id": "",
+                "cyber_backup_review_reasoning_effort": "",
                 "enable_cyber_prompt": False,
                 **{
                     key: value
@@ -1473,8 +1515,8 @@ class Settings:
             "cyber_primary": (
                 "cyber_provider_id",
                 "cyber_reasoning_effort",
-                None,
-                None,
+                "cyber_review_provider_id",
+                "cyber_review_reasoning_effort",
                 "cyber_primary_result",
                 "cyber_primary_latest",
                 "Cyber 退避主模型",
@@ -1482,8 +1524,8 @@ class Settings:
             "cyber_backup": (
                 "cyber_backup_provider_id",
                 "cyber_backup_reasoning_effort",
-                None,
-                None,
+                "cyber_backup_review_provider_id",
+                "cyber_backup_review_reasoning_effort",
                 "cyber_backup_result",
                 "cyber_backup_latest",
                 "Cyber 退避备用模型",
@@ -1502,13 +1544,10 @@ class Settings:
             return settings
 
         def identity(main, review, target, settings):
+            review_effort_key = slots[target][3]
             review_settings = (
-                {
-                    "backup_review_reasoning_effort": settings[
-                        "backup_review_reasoning_effort"
-                    ]
-                }
-                if target == "backup"
+                {review_effort_key: settings[review_effort_key]}
+                if target != "primary" and review_effort_key
                 else {}
             )
             return (
@@ -1561,12 +1600,22 @@ class Settings:
         if self.plugin.tasks.workers:
             raise ValueError("请先暂停排障任务，再测试模型能力")
 
-        provider_key, effort_key, review_key, _, attr, store_key, label = slots[target]
+        (
+            provider_key,
+            effort_key,
+            review_key,
+            review_effort_key,
+            attr,
+            store_key,
+            label,
+        ) = slots[target]
         settings = probe_settings(target)
         main_id, review_id = settings[provider_key], settings.get(review_key)
-        if not main_id and (target != "backup" or not review_id):
+        if not main_id and not (target in ("backup", "cyber_backup") and review_id):
             if target == "backup":
                 raise ValueError("请先选择备用排障模型或备用审核模型")
+            if target == "cyber_backup":
+                raise ValueError("请先选择Cyber 退避备用模型或Cyber 退避备用审核模型")
             if target != "primary":
                 raise ValueError(f"请先选择{label}")
         main = await self.provider(main_id) if main_id or target == "primary" else None
@@ -1609,6 +1658,8 @@ class Settings:
                         progress,
                         target=target,
                         effort_key=effort_key,
+                        review=review,
+                        review_effort_key=review_effort_key,
                         **kwargs,
                     )
                 if only is None and main is not None:

@@ -1,4 +1,12 @@
-# 0.22.5 发布说明
+# 0.22.6 发布说明
+
+0.22.6 继续使用 `mcai-9`。本次运行时功能变更仅涉及 A 端（AstrBot 插件），若 B 端、托管窗口与 Probe 0.6.0 已升级至 0.22.3–0.22.5，只需更新 A 端插件即可，无需重启 B 端、托管窗口或替换 Probe JAR；从 0.22.2 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同。下载及校验见 [GitHub Release v0.22.6](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.6)。
+
+| 模块 | 主要更新与修复（`ac8bfea`） |
+|---|---|
+| Cyber 退避主／备独立审核模型与思考强度 | 为 Cyber 退避主模型与 Cyber 退避备用模型新增可选的独立审核模型与独立审核思考强度配置（`cyber_review_provider_id`、`cyber_review_reasoning_effort`、`cyber_backup_review_provider_id`、`cyber_backup_review_reasoning_effort`）及独立审核容错通道 `cyber_review_failover`；审核模型留空时默认沿用对应 Cyber 排障模型，但仍可单独指定审核思考强度（例如排障用 `max`、审核用 `high`／`low`），全留空则完全保持既有行为；同步补齐保存校验、Cyber 主／备页签表单控件、14 项能力测试的审核探测与过期联动，以及[配置说明](configuration.md)与[存储与恢复设计](../design/storage-and-recovery.md) |
+
+## 0.22.5 发布说明
 
 0.22.5 继续使用 `mcai-9`。本次运行时功能变更仅涉及 A 端（AstrBot 插件），若 B 端、托管窗口与 Probe 0.6.0 已升级至 0.22.3 或 0.22.4，只需更新 A 端插件即可，无需重启 B 端、托管窗口或替换 Probe JAR；从 0.22.2 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同。下载及校验见 [GitHub Release v0.22.5](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.5)。
 

@@ -374,8 +374,12 @@ class AstrBotAgent:
         cyber_fallback_action="pause",
         cyber_provider_id="",
         cyber_reasoning_effort="",
+        cyber_review_provider_id="",
+        cyber_review_reasoning_effort="",
         cyber_backup_provider_id="",
         cyber_backup_reasoning_effort="",
+        cyber_backup_review_provider_id="",
+        cyber_backup_review_reasoning_effort="",
         enable_cyber_prompt=False,
         forward_progress=False,
         enable_web_search=True,
@@ -437,8 +441,12 @@ class AstrBotAgent:
         self.cyber_fallback_action = cyber_fallback_action
         self.cyber_provider_id = cyber_provider_id
         self.cyber_reasoning_effort = cyber_reasoning_effort
+        self.cyber_review_provider_id = cyber_review_provider_id
+        self.cyber_review_reasoning_effort = cyber_review_reasoning_effort
         self.cyber_backup_provider_id = cyber_backup_provider_id
         self.cyber_backup_reasoning_effort = cyber_backup_reasoning_effort
+        self.cyber_backup_review_provider_id = cyber_backup_review_provider_id
+        self.cyber_backup_review_reasoning_effort = cyber_backup_review_reasoning_effort
         self.enable_cyber_prompt = bool(enable_cyber_prompt)
         self.reasoning_effort = reasoning_effort
 
@@ -471,6 +479,42 @@ class AstrBotAgent:
             ),
             get_cooldown_minutes=lambda: self.backup_cooldown_minutes,
         )
+
+        async def get_cyber_review_primary(*, origin=None, preferred_id=None):
+            if not self.cyber_provider_id:
+                return "", ""
+            if self.cyber_review_provider_id:
+                return (
+                    self.cyber_review_provider_id,
+                    self.cyber_review_reasoning_effort,
+                )
+            return (
+                self.cyber_provider_id,
+                self.cyber_review_reasoning_effort or self.cyber_reasoning_effort,
+            )
+
+        def get_cyber_review_backup():
+            if self.cyber_backup_review_provider_id:
+                return (
+                    self.cyber_backup_review_provider_id,
+                    self.cyber_backup_review_reasoning_effort,
+                )
+            if not self.cyber_backup_provider_id:
+                return "", ""
+            return (
+                self.cyber_backup_provider_id,
+                self.cyber_backup_review_reasoning_effort
+                or self.cyber_backup_reasoning_effort,
+            )
+
+        self.cyber_review_failover = ModelFailover(
+            context,
+            role="cyber",
+            label="Cyber 退避审核模型",
+            get_primary=get_cyber_review_primary,
+            get_backup=get_cyber_review_backup,
+            get_cooldown_minutes=lambda: self.backup_cooldown_minutes,
+        )
         self.reviewer = Reviewer(
             context,
             review_provider_id,
@@ -479,7 +523,7 @@ class AstrBotAgent:
             backup_provider_id=backup_review_provider_id,
             backup_effort=backup_review_reasoning_effort,
             backup_cooldown_minutes=backup_cooldown_minutes,
-            cyber_failover=self.cyber_failover,
+            cyber_failover=self.cyber_review_failover,
             get_cyber_action=lambda: self.cyber_fallback_action,
             get_cyber_prompt_prefix=self.cyber_prompt_prefix,
         )

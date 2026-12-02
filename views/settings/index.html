@@ -121,7 +121,9 @@
               <div class="setting-group">
                 <label>触发 Cyber 安全风控时的策略<select name="cyber_fallback_action"><option value="pause">暂停并通知管理员（默认）</option><option value="fallback">通知并切换至 Cyber 退避模型继续</option></select></label>
                 <label>Cyber 退避主模型<select name="cyber_provider_id"></select></label>
+                <label>Cyber 退避主审核模型<select name="cyber_review_provider_id"></select></label>
                 <label>Cyber 退避主思考强度<input name="cyber_reasoning_effort" list="efforts" placeholder="留空继承"></label>
+                <label>Cyber 退避主审核思考强度<input name="cyber_review_reasoning_effort" list="efforts" placeholder="留空继承"></label>
                 <label class="toggle"><input type="checkbox" name="enable_cyber_prompt">使用退避模型时在全部提示词最前方附加 CYBER_AGENTS.md</label>
               </div>
               <p class="hint">上游误报网络安全风控（Cyber）时可立即暂停或自动切到独立的 Cyber 退避主／备模型继续，两种策略均会通知群内；Cyber 退避模型按任务粘性生效，前置说明仅对 Cyber 退避模型注入，不影响正常模型。</p>
@@ -144,7 +146,9 @@
             <div id="model-panel-cyber_backup" role="tabpanel" aria-labelledby="model-tab-cyber_backup" hidden>
               <div class="setting-group">
                 <label>Cyber 退避备用模型<select name="cyber_backup_provider_id"></select></label>
+                <label>Cyber 退避备用审核模型<select name="cyber_backup_review_provider_id"></select></label>
                 <label>Cyber 退避备思考强度<input name="cyber_backup_reasoning_effort" list="efforts" placeholder="留空继承"></label>
+                <label>Cyber 退避备用审核思考强度<input name="cyber_backup_review_reasoning_effort" list="efforts" placeholder="留空继承"></label>
               </div>
               <p class="hint">在「Cyber 主模型」页设置退避策略。</p>
               <h3 class="group-title">排障能力</h3>

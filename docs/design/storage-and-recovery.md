@@ -44,7 +44,7 @@ A的任务保存群、名称、发起管理员、问题、反馈、对话、方�
 | `cleanup.pending` | 已正式发布的任务验收时记录发布编号；含试服的任务中止或仅试服结案时，在取消结算后记下原因 `aborted` 或 `release_waived`。B 先处理试服和暂存，再由 A 清理本地工作区和制品并结算。失败保留清理编号与错误，重载或下次绑定时重试。 |
 | `pause_after_operation`、`pause_reason` | `pause_requested` 在批次执行期间设置前者；`run` 正常结算后取出并调用 `pause` 写入后者。预检拒绝或提前中止不走正常清理。`resume` 先写审计，成功后才取出原因；写入失败时任务保持暂停并报告错误。停止任务不会清除原因。 |
 | `model_retry` | `agent_runtime.model_request` 写入重试与主备切换进度（含当前槽位、是否处于 `cyber` 退避通道、Cyber 风控已耗尽槽位、槽位失败计数与轮次），在成功、部分失败结算或缩小上下文并重发时清除；审核失效、新反馈或显式续接也可能清除。暂停、停止或归档重载时可保留。 |
-| `cyber_fallback` | 任务内任一环节在 `cyber_fallback_action=fallback` 且已配置 `cyber_provider_id` 时命中上游 Cyber 安全风控后持久化置真；该任务后续所有模型请求（主排障、上下文压缩、独立审核、审核历史压缩、验收归档、`/mcaisay` 图片识别及 `/mcairesume` 与插件重载恢复）直接沿用独立 Cyber 主／备退避通道直到结案，不影响其他任务。若管理员随后切回 `pause` 或清空 `cyber_provider_id`，不再访问空退避槽。 |
+| `cyber_fallback` | 任务内任一环节在 `cyber_fallback_action=fallback` 且已配置 `cyber_provider_id` 时命中上游 Cyber 安全风控后持久化置真；该任务后续所有模型请求（主排障、上下文压缩、独立审核、审核历史压缩、验收归档、`/mcaisay` 图片识别及 `/mcairesume` 与插件重载恢复）直接沿用独立 Cyber 主／备退避通道（独立审核优先使用单独配置的 Cyber 审核主／备模型与独立审核思考强度，未配置时默认沿用 Cyber 退避主／备模型）直到结案，不影响其他任务。若管理员随后切回 `pause` 或清空 `cyber_provider_id`，不再访问空退避槽。 |
 | `archive_state` | 验收任务的取消结算后有目录且能总结时，`Tasks.run` 写 `pending`；`archive` 保存有效总结后改 `ready`，经验落盘后改 `completed`，失败保留原值。 |
 | `selection_cleanup` | `select_instance` 在改绑前保存原目标的取消编号。原取消返回后，在锁内清除此检查点并重新核对目标；远端失败或中断时保留，直到按原请求结算。 |
 
