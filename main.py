@@ -322,6 +322,7 @@ class MCAI(Star):
                     "remote_compaction_mode", "compaction_trigger"
                 ),
                 reasoning_effort=config.get("reasoning_effort", ""),
+                fast_reasoning_effort=config.get("fast_reasoning_effort", ""),
                 enable_alpha_search=config.get("enable_alpha_search", False),
             ),
             self.notify,

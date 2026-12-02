@@ -1449,6 +1449,7 @@ class Settings:
                     cyber_capabilities=config.get("cyber_capabilities"),
                     cyber_backup_capabilities=config.get("cyber_backup_capabilities"),
                     reasoning_effort=config.get("reasoning_effort", ""),
+                    fast_reasoning_effort=config.get("fast_reasoning_effort", ""),
                     forward_progress=config.get("forward_progress", False),
                     enable_web_search=config.get("enable_web_search", True),
                     web_search_tool_type=config.get(
@@ -1495,6 +1496,7 @@ class Settings:
                 "web_search_mode": "cached",
                 "workspace_java_path": "",
                 "backup_provider_id": "",
+                "fast_reasoning_effort": "",
                 "backup_reasoning_effort": "",
                 "backup_review_provider_id": "",
                 "backup_review_reasoning_effort": "",

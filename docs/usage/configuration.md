@@ -19,6 +19,7 @@
 | `workspace_java_path` | 空 | A 端工作区字节码检查、反编译、映射和构建使用的 JDK 21+；填写 JDK `bin` 下的 `java.exe` 或 `javap.exe`，留空从 `JAVA_HOME` 或 `PATH` 自动查找 |
 | `provider_id` | 空 | OpenAI 兼容 Chat／Responses 排障提供商；留空使用当前群同类配置，一键测试需明确选择 |
 | `reasoning_effort` | 空 | 排障思考强度；留空继承，支持服务商接受的自定义值 |
+| `fast_reasoning_effort` | 空 | 快通道（`/mcairun`）主模型思考强度；留空沿用当前槽位的排障思考强度，独立审核仍使用审核思考强度 |
 | `backup_provider_id` | 空 | 备用排障模型提供商（OpenAI 兼容 Chat／Responses，不能与主排障模型相同）；留空不启用故障切换 |
 | `backup_reasoning_effort` | 空 | 备用排障思考强度；留空继承备用排障提供商 |
 | `review_provider_id` | 空，必须选择 | 独立审核模型，支持 OpenAI 兼容 Chat／Responses |

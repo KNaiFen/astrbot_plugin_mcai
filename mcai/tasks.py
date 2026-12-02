@@ -99,7 +99,7 @@ def brief_without_activity(job):
         return f"无初始描述与排查记录（{label}）"
     prefix = f"{job['instance']}：" if job.get("instance") else ""
     suffix = f"（尚未完成排障，{label}）"
-    return f"{prefix}{report}"[: 100 - len(suffix)] + suffix
+    return f"{prefix}{report}"[: 160 - len(suffix)] + suffix
 
 
 def can_escalate_force(control, result):
@@ -2700,6 +2700,9 @@ class Tasks:
                                 {
                                     "operation": key,
                                     "approved_by": approved_by,
+                                    "summary": str(
+                                        job["applied_plan"].get("summary") or ""
+                                    )[:300],
                                     "result": result,
                                     "actions": [
                                         step["action"]
@@ -2800,6 +2803,12 @@ class Tasks:
                                 {
                                     "operation": key,
                                     "approved_by": approved_by,
+                                    "summary": str(applied.get("summary") or "")[:300],
+                                    "actions": [
+                                        step["action"]
+                                        for step in applied.get("steps", [])
+                                        if isinstance(step, dict) and "action" in step
+                                    ],
                                     "failure": record,
                                 }
                             )

@@ -1,4 +1,13 @@
-# 0.22.8 发布说明
+# 0.22.9 发布说明
+
+0.22.9 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次运行时变更仅涉及 **A 端（AstrBot 插件）**：若 B 端、托管窗口与 Probe 0.6.0 已升级至 `0.22.8`，只需更新 A 端插件即可，无需重启 B 端、托管窗口或替换 Probe JAR；从 `0.22.7` 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B。随 B 包提供的 Probe 0.6.0 构建与 `0.22.3` 相同。下载及校验见 [GitHub Release v0.22.9](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.9)。
+
+| 模块 | 主要更新与修复（`bc713ce`） |
+|---|---|
+| 快通道 `/mcairun` 独立思考强度 | 新增配置项 `fast_reasoning_effort`，在「MCAI 设置 → 模型与能力」四个模型槽位页签下方常驻提供「快通道（`/mcairun`）→ 快通道思考强度」输入框（支持 `none`／`minimal`／`low`／`medium`／`high`／`xhigh`／`max` 及自定义值）；留空沿用当前槽位的排障思考强度，填写后仅作用于 `/mcairun` 快通道主模型请求，不影响 `/mcainew` 常规排障或独立审核思考强度，并保持前缀缓存一致，同步更新[配置说明](configuration.md)与[任务、批准与停止](operations.md#任务批准与停止) |
+| 任务简介重构：写清用户需求与 Agent 动作 | 重构任务简介提取链：先通过 `restore_compaction` 还原压缩历史，再按时间提取中文工具动作统计（查日志、查文件、扫描存档、Probe 诊断、提交维护方案等）与关键事件（`mc_say` 群沟通、`mc_propose` 方案摘要与步骤、`mc_plan_finish`、`mc_pause`、`mc_console_send`），持久化修复记录 `summary` 并补充初始描述（扩至 1000 字）、附件文件名、带管理员／群成员身份的前后补充与待批／已批方案摘要；重写简介系统提示词，要求以自然日常中文写清「当时用户要干啥 + Agent 实际干了啥及结果」、禁止编造和照抄英文内部字段或工具名，上限放宽至 180 字并按句末标点自然收尾（不再在 100 字处硬截半句）；在「任务看板」对旧任务点「刷新介绍」或「总结所选」即可按新逻辑重算，详见[经验维护](operations.md#经验维护) |
+
+## 0.22.8 发布说明
 
 0.22.8 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次改动同时涉及 **A 端（AstrBot 插件）** 与 **B 端（Windows 主机及 Java 存档辅助程序 `WorldTool`）**，请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B；已有托管窗口若已升级至 0.22.3–0.22.7 无需重启，随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同，已安装同构建的服无需替换 Probe JAR。升级不会自动覆盖已有运行时规则，建议升级后在「MCAI 设置 → 运行时规则」对比并按需合并新版 `AGENTS.md` 与 `REVIEW_AGENTS.md`（见[运行时规则](configuration.md#运行时规则)）。下载及校验见 [GitHub Release v0.22.8](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.8)。
 
