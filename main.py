@@ -293,6 +293,9 @@ class MCAI(Star):
                     "cyber_backup_reasoning_effort", ""
                 ),
                 enable_cyber_prompt=config.get("enable_cyber_prompt", False),
+                backup_capabilities=config.get("backup_capabilities"),
+                cyber_capabilities=config.get("cyber_capabilities"),
+                cyber_backup_capabilities=config.get("cyber_backup_capabilities"),
                 forward_progress=config.get("forward_progress", False),
                 enable_web_search=config.get("enable_web_search", True),
                 web_search_tool_type=config.get("web_search_tool_type", "web_search"),

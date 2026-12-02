@@ -1,4 +1,15 @@
-# 0.22.3 发布说明
+# 0.22.4 发布说明
+
+0.22.4 继续使用 `mcai-9`。本次运行时功能变更仅涉及 A 端（AstrBot 插件），若 B 端、托管窗口与 Probe 0.6.0 已升级至 0.22.3，只需更新 A 端插件即可，无需重启 B 端、托管窗口或替换 Probe JAR；从 0.22.2 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同。下载及校验见 [GitHub Release v0.22.4](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.4)。
+
+| 模块 | 主要更新与修复（`87c1a1b`） |
+|---|---|
+| OpenAI Compatible 模型接口全面兼容 | 集中统一 AstrBot 提供商协议识别，除 `openai_chat_completion` 与 `openai_responses` 外，自动放行基于 `ProviderOpenAIOfficial` 的 OpenAI Chat Completions 兼容适配器（如 OpenRouter、智谱、Groq、xAI、AiHubMix、小米、LongCat、MiraRouter、SSYCloud 及自定义子类），原生 Gemini／Anthropic 继续明确拒绝；补齐第三方 Chat Completions 网关兼容处理（能力测试 `max_completion_tokens` 拒绝自动回退 `max_tokens`、生产／只读问答／测试的工具 `strict` 拒绝自动剥离记忆、审核 `response_format` 拒绝降级与单一外层 JSON 代码围栏容错并保持严格字段与重复键校验、兼容 `finish_reason="end_turn"` 及常见 400／422 参数拒绝格式） |
+| 四槽位独立业务能力与运行时跟随 | 主排障沿用原 7 项顶层能力配置平滑兼容老配置，备用排障、Cyber 退避主、Cyber 退避备分别新增紧凑对象块 `backup_capabilities`、`cyber_capabilities`、`cyber_backup_capabilities`（显式独立、默认保守关闭，不隐式继承主模型），独立管理托管搜索开关／格式／模式、`alpha/search` 独立搜索、进度汇报转发与远程上下文压缩开关／模式；主备及 Cyber 切换时系统提示词前缀、托管搜索、`mc_search` 路由、进度转发与压缩中途切槽的远程压缩策略全部按当前生效槽位独立运行并在同槽位内保持前缀稳定 |
+| 四槽位统一 14 项能力测试与独立回写 | 主模型、备用模型、Cyber 主模型与 Cyber 备用模型统一支持完整 14 项能力测试及单项重测（Chat 模型跳过 Responses 专属项，未配思考强度时临时探测 `medium` 不改配置），全量测试结束后仅自动回写所属槽位配置（优先选用 `web_search` 与流式触发、进度转发不自动强开、单项重测不改配置），并按各槽位自己的托管搜索模式独立判断过期 |
+| 设置页「模型与能力」页内选项卡重构 | 将「模型与能力」拆分为「主模型」「备用模型」「Cyber 主模型」「Cyber 备用模型」四个对称页内选项卡（支持键盘方向键／`Home`／`End` 切换），集中呈现各槽位模型配置、7 项独立能力、Chat／Responses 协议提示、「测试中／需重测」徽标与能力测试结果，支持表单验证自动跳转隐藏页签、单次「保存 A 设置」提交全部槽位并同步刷新过期徽标，以及测试自动配置完成后的即时回显；同步更新[配置说明](configuration.md)与[设计文档](../design/agent.md) |
+
+## 0.22.3 发布说明
 
 0.22.3 继续使用 `mcai-9`。本版主要是发行包与版本号治理：Windows B 端离线安装包升级为带版本号命名（`mcai_windows_host-0.22.3.zip`），服内探针 Probe 八目标统一推进至 `0.6.0` 并重编。若你已升级至 `0.22.2` 且无需更新 Probe 版本号，运行时行为无变化，可按需更新 A、B 与 Probe 0.6.0（停服替换 `mods/` 中旧版 Probe JAR）；从 `0.22.1` 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。下载及校验见 [GitHub Release v0.22.3](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.3)。
 

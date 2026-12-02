@@ -38,7 +38,22 @@ API_SLOW_RETRY_DELAY = 300
 API_RETRY_ALERT_COOLDOWN = 900
 FAILOVER_ATTEMPTS = 3
 DEFAULT_BACKUP_COOLDOWN_MINUTES = 10
-SUPPORTED_PROVIDER_TYPES = ("openai_chat_completion", "openai_responses")
+OPENAI_CHAT_TYPE = "openai_chat_completion"
+OPENAI_RESPONSES_TYPE = "openai_responses"
+OPENAI_CHAT_PROVIDER_TYPES = frozenset(
+    {
+        OPENAI_CHAT_TYPE,
+        "openrouter_chat_completion",
+        "zhipu_chat_completion",
+        "groq_chat_completion",
+        "xai_chat_completion",
+        "aihubmix_chat_completion",
+        "xiaomi_chat_completion",
+        "longcat_chat_completion",
+        "mirarouter_chat_completion",
+        "ssycloud_chat_completion",
+    }
+)
 SUMMARY_TIMEOUT = 300
 STREAM_IDLE_TIMEOUT = 300
 RESPONSES_REASONING_INCLUDE = "reasoning.encrypted_content"
@@ -108,6 +123,44 @@ MOD 源码修改、编译和重新打包必须在 A 端任务工作区完成，�
 复用同会话同源且已验证的有效结果，变更或冲突时才补查受影响部分；参数或审核局部纠错仅修正错误字段或补取缺少的 result_path 原值，保留其余有效参数与证据引用。force_stop 须绑定当前 Java PID、创建时间和窗口 session，保留 start.bat 与托管窗口。"""
 
 
+def provider_protocol(provider) -> str | None:
+    if provider is None:
+        return None
+    kind = (getattr(provider, "provider_config", None) or {}).get("type", "")
+    if kind == OPENAI_RESPONSES_TYPE:
+        return OPENAI_RESPONSES_TYPE
+    if kind in OPENAI_CHAT_PROVIDER_TYPES:
+        return OPENAI_CHAT_TYPE
+    try:
+        from astrbot.core.provider.sources.openai_responses_source import (
+            ProviderOpenAIResponses,
+        )
+    except ImportError:
+        pass
+    else:
+        if isinstance(provider, ProviderOpenAIResponses):
+            return OPENAI_RESPONSES_TYPE
+    try:
+        from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
+    except ImportError:
+        return None
+    if isinstance(provider, ProviderOpenAIOfficial):
+        return OPENAI_CHAT_TYPE
+    return None
+
+
+def is_supported_provider(provider):
+    return provider_protocol(provider) is not None
+
+
+def is_responses_provider(provider):
+    return provider_protocol(provider) == OPENAI_RESPONSES_TYPE
+
+
+def is_chat_provider(provider):
+    return provider_protocol(provider) == OPENAI_CHAT_TYPE
+
+
 def request_provider(provider):
     selected = copy.copy(provider)
     selected.provider_config = copy.deepcopy(provider.provider_config)
@@ -120,9 +173,9 @@ def request_provider(provider):
         # Keep one transport attempt and preserve the complete review material.
         selected._handle_api_error = MethodType(propagate, selected)
     parser_name = {
-        "openai_responses": "_parse_response",
-        "openai_chat_completion": "_parse_openai_completion",
-    }.get(selected.provider_config.get("type"))
+        OPENAI_RESPONSES_TYPE: "_parse_response",
+        OPENAI_CHAT_TYPE: "_parse_openai_completion",
+    }.get(provider_protocol(selected))
     if parser_name and (parse := getattr(type(provider), parser_name, None)):
 
         async def parse_checked(self, raw, *args, **kwargs):
@@ -196,11 +249,11 @@ def effort_provider(provider, effort):
     if not effort:
         return provider
     selected = request_provider(provider)
-    kind = selected.provider_config.get("type")
-    if kind not in ("openai_responses", "openai_chat_completion"):
+    kind = provider_protocol(selected)
+    if kind is None:
         raise ValueError("独立思考强度仅支持 OpenAI 兼容 Chat／Responses 提供商")
     extra = selected.provider_config.setdefault("custom_extra_body", {})
-    if kind == "openai_responses":
+    if kind == OPENAI_RESPONSES_TYPE:
         extra.pop("reasoning_effort", None)
         extra.setdefault("reasoning", {})["effort"] = effort
     else:
@@ -232,6 +285,22 @@ class ReviewCapacityError(ValueError):
 
 class ReviewProtocolError(ValueError):
     pass
+
+
+def review_json(text):
+    def unique_members(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ReviewProtocolError("审核响应包含重复字段")
+            value[key] = item
+        return value
+
+    text = text.strip()
+    fence = re.fullmatch(
+        r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```", text, re.I | re.S
+    )
+    return json.loads(fence[1] if fence else text, object_pairs_hook=unique_members)
 
 
 class ReviewInvalidated(Exception):
@@ -286,7 +355,11 @@ def check_response(response, *, summary=False):
         _field(raw, "status", "completed") != "completed"
         or any(
             _field(choice, "finish_reason")
-            not in (("stop",) if summary else ("stop", "tool_calls", "function_call"))
+            not in (
+                ("stop", "end_turn")
+                if summary
+                else ("stop", "end_turn", "tool_calls", "function_call")
+            )
             for choice in choices
         )
         or any(
@@ -456,8 +529,15 @@ def error_chain(error):
 def request_option_rejected(error, option, *, invalid=False):
     rejection = (
         r"unsupported|not support|unknown|unrecognized|unexpected|not recognized|"
-        r"not (?:permitted|accepted|allowed|available)|does not (?:support|accept)"
+        r"not (?:permitted|accepted|allowed|available)|does not (?:support|accept)|"
+        r"extra_forbidden|extra (?:inputs|fields) (?:are )?not permitted|additional properties are not allowed"
     )
+    if cybersecurity_risk_error(error) or any(
+        (status := getattr(item, "status_code", None)) is not None
+        and status not in (400, 422)
+        for item in error_chain(error)
+    ):
+        return False
     if invalid:
         rejection += r"|\binvalid\b"
     return any(
@@ -688,10 +768,7 @@ class ModelFailover:
         if provider is None:
             prefix = "备用" if slot == "backup" else ""
             raise ValueError(f"{prefix}{self.label}提供商不存在：{target_id}")
-        if (
-            require_valid
-            and provider.provider_config.get("type") not in SUPPORTED_PROVIDER_TYPES
-        ):
+        if require_valid and not is_supported_provider(provider):
             raise ValueError(f"{self.label}仅支持 OpenAI 兼容 Chat／Responses 提供商")
         return ResolvedProvider(
             slot=slot,
@@ -1742,7 +1819,7 @@ def malformed_tool_calls(response):
 def responses_include_provider(provider, unavailable=None, *, disabled=False):
     """Request stateless reasoning replay on a private Responses client."""
     original = getattr(provider, "client", None)
-    if provider.provider_config.get("type") != "openai_responses" or original is None:
+    if not is_responses_provider(provider) or original is None:
         return provider
     selected = request_provider(provider)
     resource = original.responses
@@ -1793,20 +1870,77 @@ def responses_include_provider(provider, unavailable=None, *, disabled=False):
 
 
 def prompt_cache_key_rejected(error):
-    return getattr(error, "status_code", None) in (400, 422) and bool(
-        re.search(
-            r"prompt_cache_key.*(?:not support|unsupported|unknown|unrecognized|unexpected|not recognized|not permitted)"
-            r"|(?:not support|unsupported|unknown|unrecognized|unexpected|not recognized|not permitted).*prompt_cache_key",
-            api_error_text(error),
-            re.I,
+    return request_option_rejected(error, "prompt_cache_key")
+
+
+def chat_tools_compat(provider, *, probe_budget=False):
+    """Remember transport downgrades on this private Chat client only."""
+    if not is_chat_provider(provider) or not hasattr(provider, "client"):
+        return provider
+    selected = request_provider(provider)
+    client = provider.client
+    create = client.chat.completions.create
+    strip_strict = legacy_budget = False
+
+    async def compatible_create(**kwargs):
+        nonlocal strip_strict, legacy_budget
+        tools = kwargs.get("tools")
+        has_strict = isinstance(tools, list) and any(
+            isinstance(tool, dict)
+            and isinstance(tool.get("function"), dict)
+            and "strict" in tool["function"]
+            for tool in tools
         )
-    )
+        extra = kwargs.get("extra_body") or {}
+        has_budget = probe_budget and "max_completion_tokens" in extra
+        while True:
+            if strip_strict and has_strict:
+                kwargs["tools"] = [
+                    {
+                        **tool,
+                        "function": {
+                            k: v for k, v in tool["function"].items() if k != "strict"
+                        },
+                    }
+                    if isinstance(tool, dict)
+                    and isinstance(tool.get("function"), dict)
+                    and "strict" in tool["function"]
+                    else tool
+                    for tool in tools
+                ]
+            if legacy_budget and has_budget:
+                budget = dict(extra)
+                budget["max_tokens"] = budget.pop("max_completion_tokens")
+                kwargs["extra_body"] = budget
+            try:
+                return await create(**kwargs)
+            except Exception as exc:
+                if (
+                    has_strict
+                    and not strip_strict
+                    and request_option_rejected(exc, "strict")
+                ):
+                    strip_strict = True
+                elif (
+                    has_budget
+                    and not legacy_budget
+                    and request_option_rejected(
+                        exc, "max_completion_tokens", invalid=True
+                    )
+                ):
+                    legacy_budget = True
+                else:
+                    raise
+
+    client.chat = SimpleNamespace(completions=SimpleNamespace(create=compatible_create))
+    selected.client = client
+    return selected
 
 
 def prompt_cache_provider(provider, key, unavailable, *, disabled=False):
     selected = request_provider(provider)
     client = provider.client
-    responses = provider.provider_config["type"] == "openai_responses"
+    responses = is_responses_provider(provider)
     create = client.responses.create if responses else client.chat.completions.create
 
     async def create_with_cache(**kwargs):
@@ -2115,6 +2249,14 @@ class MainProvider:
             if hasattr(provider, "_handle_api_error")
             else provider
         )
+        if (
+            slot_factory is None
+            and is_chat_provider(provider)
+            and hasattr(provider, "client")
+        ):
+            self.provider = request_provider(provider)
+            self.provider.client = provider.client.with_options()
+            chat_tools_compat(self.provider)
         self.tasks, self.job, self.attempts, self.capture = (
             tasks,
             job,
@@ -2660,7 +2802,7 @@ class Reviewer:
         selected = request_provider(provider)
         extra = selected.provider_config.setdefault("custom_extra_body", {})
         format_spec = {"name": name, "strict": True, "schema": schema}
-        if endpoint[0] == "openai_responses":
+        if is_responses_provider(selected):
             text = extra.setdefault("text", {})
             if not isinstance(text, dict) or "format" in text:
                 return await send(provider)
@@ -2676,7 +2818,9 @@ class Reviewer:
             return await send(selected)
         except Exception as exc:
             if not request_option_rejected(
-                exc, r"text\.format|response_format|json_schema|schema", invalid=True
+                exc,
+                r"text\.format|response_format|json_schema|schema|structured|strict",
+                invalid=True,
             ):
                 raise
             if endpoint not in self.schema_unsupported:
@@ -2818,7 +2962,7 @@ class Reviewer:
             ):
                 field = (
                     "max_output_tokens"
-                    if wrapped.provider_config["type"] == "openai_responses"
+                    if is_responses_provider(wrapped)
                     else "max_tokens"
                 )
                 wrapped.provider_config.setdefault("custom_extra_body", {})[field] = (
@@ -2876,7 +3020,7 @@ class Reviewer:
                     nonlocal parsed_value
                     check_review_feedback(job, record)
                     try:
-                        value = json.loads(response.completion_text)
+                        value = review_json(response.completion_text)
                     except ValueError as exc:
                         raise ReviewProtocolError(
                             "审核历史摘要不是合法JSON，操作未执行"
@@ -3327,7 +3471,7 @@ class Reviewer:
                 slot_provider = request_provider(
                     effort_provider(resolved.provider, resolved.effort)
                 )
-                kind = slot_provider.provider_config.get("type")
+                kind = provider_protocol(slot_provider)
                 selected = self.cached_provider(
                     tasks,
                     job,
@@ -3486,7 +3630,7 @@ class Reviewer:
                     job,
                     record,
                     active_provider,
-                    stream=kind == "openai_responses",
+                    stream=kind == OPENAI_RESPONSES_TYPE,
                     prompt=prompt,
                     contexts=[],
                     system_prompt=effective_system,
@@ -3517,18 +3661,8 @@ class Reviewer:
             if response.tools_call_name:
                 raise ReviewProtocolError("审核模型不能调用工具")
 
-            def unique_members(pairs):
-                value = {}
-                for key, item in pairs:
-                    if key in value:
-                        raise ReviewProtocolError("审核响应包含重复字段")
-                    value[key] = item
-                return value
-
             try:
-                value = json.loads(
-                    response.completion_text, object_pairs_hook=unique_members
-                )
+                value = review_json(response.completion_text)
             except ValueError as exc:
                 raise ReviewProtocolError("审核模型未返回合法 JSON") from exc
             if not isinstance(value, dict) or value.get("decision") not in (

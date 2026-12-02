@@ -13,7 +13,12 @@ import aiohttp
 from astrbot.core.message.components import File, Image, Reply
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
-from .agent_runtime import check_response, cybersecurity_risk_error, request_provider
+from .agent_runtime import (
+    check_response,
+    cybersecurity_risk_error,
+    is_supported_provider,
+    request_provider,
+)
 from .capabilities import image_unsupported, provider_identity
 from .public_http import PublicResolver, get_public_url
 from .tracing import traced_provider
@@ -150,10 +155,7 @@ async def download_file(reference, target):
 async def _recognize_with_provider(
     store, task, provider, path, *, slot="primary", cyber=False, system_prompt=""
 ):
-    if provider is None or provider.provider_config.get("type") not in (
-        "openai_chat_completion",
-        "openai_responses",
-    ):
+    if not is_supported_provider(provider):
         return None
     if cyber:
         cache_key = (

@@ -26,10 +26,10 @@ Web 管理视图的 GET 查询参数走桥接第二个参数；所有浏览器�
 
 `views/settings` 通过 AstrBot v4.29.4 原生 bridge 的 apiGet/apiPost 调用插件注册接口，复用 Dashboard 管理员登录。A 的配置继续以 AstrBotConfig 保存，B 的配置经现有 HostClient 写入。主审模型分别覆盖请求配置，不改共享提供商。
 
-能力测试使用无生产工具的独立对话；测试结果写本地，按 provider/model/config/settings 哈希识别过期。短对话、流式、回显调用续接、原生搜索、alpha/search、commentary执行进度汇报和审核 JSON 分别记录。支持／未观察到／临时失败分开；只根据已验证事实自动配置，不因网络故障清空有效设置，不自动开启进度转发。
+能力测试使用无生产工具的独立对话。四个排障槽位各测 14 项能力，结果独立持久化，按提供商、模型、配置、思考强度与对应槽位的 `web_search_mode` 判断过期。全量测试仅回写当前槽位，单项重测只更新结果。确认通过才自动启用搜索或压缩，明确不支持时关闭；未观察到与临时失败保留现有设置。进度转发只会在明确不支持时关闭。
 
 图片能力项发送内置色块并核对实际颜色。只有接口明确拒绝图片输入时标为不支持，未识别和临时失败不作为禁用证据。单独的群截图识别请求沿用原生图片组件和提供商适配器，并计入该任务。
 
-远程压缩默认关闭，由 `enable_remote_compaction` 和 `remote_compaction_mode` 控制。全量能力测试先通过流式 `compaction_trigger` 生成密文并做无状态回放；明确不支持（包括上游特性拦截的 403）才验证独立 `/responses/compact`。通过回放才自动启用对应模式，全部明确不支持或使用 Chat 提供商时关闭；未观察到结果或临时失败保留原配置。单项重测不改变配置。
+远程压缩默认关闭。Responses 全量测试分别验证流式 `compaction_trigger` 和独立 `/responses/compact`，仅在一次性暗号能由压缩检查点回放时判定通过；两种均可用时优先流式。Chat 将两种托管搜索、两种远程压缩及执行进度汇报标为不支持，可继续测试独立搜索。Chat 网关明确拒绝探测上限 `max_completion_tokens` 时，本次测试改用 `max_tokens`。
 
 原生搜索以 [OpenAI 文档](https://developers.openai.com/api/docs/guides/tools-web-search) 为准。独立搜索固定参考 [Codex 553c764 的 SearchRequest](https://github.com/openai/codex/blob/553c764e8b99fa519e9c6eb9b657875ef0f5e1c1/codex-rs/codex-api/src/search.rs)，调用 provider-relative `alpha/search`，只实现排障使用的 search/open/find。保留任务搜索会话、可读 output 和结构化来源；不把 encrypted_output 放进主模型上下文。

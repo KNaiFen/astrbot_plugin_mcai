@@ -146,7 +146,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input:disabled { background: var(--subtle); }
 textarea { resize: vertical; }
 .hint { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.hint:empty, #capabilities:empty, #instances:empty, #storage-detail:empty, #log-archives:empty, #cleanup-preview:empty, #outbox-list:empty { display: none; }
+.hint:empty, #capabilities:empty, #backup-capabilities:empty, #cyber-primary-capabilities:empty, #cyber-backup-capabilities:empty, #instances:empty, #storage-detail:empty, #log-archives:empty, #cleanup-preview:empty, #outbox-list:empty { display: none; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .toggle { cursor: pointer; }
 .switch:checked { background: var(--primary); border-color: var(--primary); }
@@ -233,7 +233,7 @@ summary { padding: 8px 0; color: var(--accent-text); cursor: pointer; font-weigh
 }
 #notice:empty { display: none; }
 #notice.error { background: var(--danger-soft); color: var(--danger); }
-#capabilities { border-top: 1px solid var(--border); }
+#capabilities, #backup-capabilities, #cyber-primary-capabilities, #cyber-backup-capabilities { border-top: 1px solid var(--border); }
 .capability { padding: 7px 0; border-bottom: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
 .rule-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .rule-diff { margin: 0; padding: 10px; max-height: 24rem; overflow: auto; background: var(--subtle); }
@@ -325,11 +325,12 @@ details { border: 0; }
 .editor-heading > :last-child, .editor-row > button { width: 58px; }
 #knowledge-links { overflow-wrap: anywhere; }
 
-.diag-tabs { gap: 6px; padding: 4px; border-radius: 8px; background: var(--subtle); }
-.diag-tabs button { background: transparent; color: var(--muted); }
-.diag-tabs button[aria-selected="true"], #diagnostics-date-toggle.is-active {
+.diag-tabs, .model-tabs { gap: 6px; padding: 4px; border-radius: 8px; background: var(--subtle); }
+.diag-tabs button, .model-tabs button { background: transparent; color: var(--muted); }
+.diag-tabs button[aria-selected="true"], .model-tabs button[aria-selected="true"], #diagnostics-date-toggle.is-active {
   border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text);
 }
+.model-tabs button { flex: 1 1 8.5rem; min-width: 0; white-space: normal; }
 .diag-toolbar > input { flex: 1 1 220px; width: auto; }
 .diag-toolbar > .actions { gap: 4px; }
 #diagnostics-date-clear-quick { padding-inline: 8px; }

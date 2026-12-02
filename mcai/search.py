@@ -10,10 +10,9 @@ from .tracing import trace_calls
 
 
 async def alpha_search(provider, session_id, arguments, *, store=None, task=None):
-    if provider.provider_config.get("type") not in (
-        "openai_chat_completion",
-        "openai_responses",
-    ):
+    from .agent_runtime import is_supported_provider
+
+    if not is_supported_provider(provider):
         raise ValueError("独立搜索需要 OpenAI 兼容 Chat／Responses 提供商")
     mode = arguments["mode"]
     if mode == "search":

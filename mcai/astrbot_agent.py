@@ -42,9 +42,11 @@ from .agent_runtime import (
     Reviewer,
     ReviewInvalidated,
     cap_reasoning_effort,
+    chat_tools_compat,
     check_review_feedback,
     collect_stream,
     effort_provider,
+    is_responses_provider,
     malformed_tool_calls,
     model_request,
     plain_group_text,
@@ -335,6 +337,22 @@ def chat_context_message(item):
     return Message.model_validate(data)
 
 
+SLOT_CAPABILITY_FIELDS = {
+    "backup": "backup_capabilities",
+    "cyber_primary": "cyber_capabilities",
+    "cyber_backup": "cyber_backup_capabilities",
+}
+SLOT_CAPABILITY_DEFAULTS = {
+    "enable_web_search": False,
+    "web_search_tool_type": "web_search",
+    "web_search_mode": "cached",
+    "enable_alpha_search": False,
+    "forward_progress": False,
+    "enable_remote_compaction": False,
+    "remote_compaction_mode": "compaction_trigger",
+}
+
+
 class AstrBotAgent:
     def __init__(
         self,
@@ -368,6 +386,9 @@ class AstrBotAgent:
         enable_alpha_search=False,
         enable_remote_compaction=False,
         remote_compaction_mode="compaction_trigger",
+        backup_capabilities=None,
+        cyber_capabilities=None,
+        cyber_backup_capabilities=None,
     ):
         self.context, self.provider_id, self.max_steps = context, provider_id, max_steps
         self.rules_path = rules_path
@@ -398,6 +419,18 @@ class AstrBotAgent:
             raise ValueError("cyber_fallback_action 仅支持 pause 或 fallback")
         self.enable_remote_compaction = enable_remote_compaction
         self.remote_compaction_mode = remote_compaction_mode
+        self.backup_capabilities = {
+            **SLOT_CAPABILITY_DEFAULTS,
+            **(backup_capabilities or {}),
+        }
+        self.cyber_capabilities = {
+            **SLOT_CAPABILITY_DEFAULTS,
+            **(cyber_capabilities or {}),
+        }
+        self.cyber_backup_capabilities = {
+            **SLOT_CAPABILITY_DEFAULTS,
+            **(cyber_backup_capabilities or {}),
+        }
         self.backup_provider_id = backup_provider_id
         self.backup_reasoning_effort = backup_reasoning_effort
         self.backup_cooldown_minutes = backup_cooldown_minutes
@@ -458,6 +491,11 @@ class AstrBotAgent:
         return self.cyber_fallback_action == "fallback" and bool(
             (self.cyber_provider_id or "").strip()
         )
+
+    def slot_capabilities(self, slot_key):
+        if slot_key == "primary":
+            return {key: getattr(self, key) for key in SLOT_CAPABILITY_DEFAULTS}
+        return getattr(self, SLOT_CAPABILITY_FIELDS[slot_key])
 
     def cyber_prompt_prefix(self, *, store=None, task=None):
         if not self.enable_cyber_prompt or self.cyber_rules_path is None:
@@ -614,11 +652,28 @@ class AstrBotAgent:
         claimed = set()
 
         def effective_system_for(rt):
-            if not getattr(rt, "cyber", False):
-                return system
-            return prepend_cyber_prompt(
-                system, self.cyber_prompt_prefix(store=tasks.store, task=job["id"])
-            )
+            key = (rt.hosted_search, rt.alpha_search, rt.forward_progress, rt.cyber)
+            if key not in systems:
+                search_note = (
+                    ""
+                    if rt.hosted_search
+                    else "\n当前未启用 API 托管搜索。mc_web 只能读取已知 URL。"
+                )
+                search_note += "\n独立搜索 mc_search " + (
+                    "可用，可用于搜索、打开来源和页内查找。"
+                    if rt.alpha_search
+                    else "未启用，不能使用。"
+                )
+                progress_note = (
+                    "\n本轮执行进度汇报转发已开启。commentary 会直接发到群：只在查出关键线索、方向改变或遇阻时简短同步一句，别发‘我先去查状态’之类纯预告，也别输出推理过程、逐条工具日志或用 mc_say 重复。"
+                    if rt.forward_progress
+                    else "\n本轮执行进度汇报转发已关闭，commentary 仅保存本地，不通过 mc_say 绕过开关；必要提问和最终答复照常发送到群。"
+                )
+                prompt = system + search_note + tool_note + progress_note
+                systems[key] = (
+                    prepend_cyber_prompt(prompt, cyber_prefix) if rt.cyber else prompt
+                )
+            return systems[key]
 
         def request_overhead(rt=None):
             active_rt = rt or provider.active_runtime or primary_runtime
@@ -1171,13 +1226,19 @@ class AstrBotAgent:
             if name == "mc_web":
                 return await tasks.web.call(job["id"], arguments)
             if name == "mc_search":
-                if not self.enable_alpha_search:
-                    raise ValueError("独立搜索尚未启用，请在插件设置中测试并开启")
+                active_rt = provider.active_runtime or primary_runtime
+                if not self.slot_capabilities(active_rt.slot_key)[
+                    "enable_alpha_search"
+                ]:
+                    raise ValueError(
+                        "当前排障槽位的独立搜索尚未启用，请在插件设置中测试并开启"
+                    )
                 from .search import task_search
 
                 selected_id = (
-                    self.provider_id
-                    or await self.context.get_current_chat_provider_id(job["origin"])
+                    self.provider_id or active_rt.provider_id
+                    if active_rt.slot_key == "primary"
+                    else active_rt.provider_id
                 )
                 selected = await self.context.provider_manager.get_provider_by_id(
                     selected_id
@@ -2466,20 +2527,25 @@ class AstrBotAgent:
             key = (active.cyber, active.slot, active.provider_id, active.effort)
             if key in slot_runtimes:
                 return slot_runtimes[key]
-            is_primary = (not active.cyber) and active.slot == "primary"
+            slot_key = f"cyber_{active.slot}" if active.cyber else active.slot
+            caps = self.slot_capabilities(slot_key)
+            is_primary = slot_key == "primary"
             flags = (
                 job
                 if is_primary
                 else job.setdefault("backup_provider_flags", {}).setdefault(
-                    active.provider_id, {}
+                    f"{slot_key}:{active.provider_id}"
+                    if active.cyber
+                    else active.provider_id,
+                    {},
                 )
             )
             identity = provider_identity_key(active.provider)
             selected = effort_provider(active.provider, active.effort)
             if hasattr(selected, "client"):
                 selected = stream_timeout_provider(selected, STREAM_IDLE_TIMEOUT)
-            slot_responses = selected.provider_config.get("type") == "openai_responses"
-            slot_hosted_search = self.enable_web_search and slot_responses
+            slot_responses = is_responses_provider(selected)
+            slot_hosted_search = caps["enable_web_search"] and slot_responses
             if slot_responses:
                 selected = responses_input_provider(
                     selected,
@@ -2496,6 +2562,7 @@ class AstrBotAgent:
                 tasks.save(job)
 
             selected = traced_provider(selected, tasks.store, job["id"], "排障模型")
+            selected = chat_tools_compat(selected)
             if slot_responses:
                 client = selected.client
                 selected = responses_include_provider(
@@ -2512,6 +2579,7 @@ class AstrBotAgent:
             runtime = SimpleNamespace(
                 cyber=active.cyber,
                 slot=active.slot,
+                slot_key=slot_key,
                 provider_id=active.provider_id,
                 effort=active.effort,
                 identity=identity,
@@ -2520,7 +2588,15 @@ class AstrBotAgent:
                 responses=slot_responses,
                 hosted_search=slot_hosted_search,
                 remote_search_tool=(
-                    self.web_search_tool_type if slot_hosted_search else None
+                    caps["web_search_tool_type"] if slot_hosted_search else None
+                ),
+                web_search_mode=caps["web_search_mode"],
+                alpha_search=caps["enable_alpha_search"],
+                forward_progress=caps["forward_progress"] and slot_responses,
+                remote_compaction_mode=(
+                    caps["remote_compaction_mode"]
+                    if caps["enable_remote_compaction"] and slot_responses
+                    else None
                 ),
                 flags=flags,
                 stream_unavailable=False,
@@ -2535,8 +2611,8 @@ class AstrBotAgent:
                     selected,
                     tasks,
                     job,
-                    self.web_search_tool_type,
-                    self.web_search_mode,
+                    runtime.remote_search_tool,
+                    runtime.web_search_mode,
                     search_unavailable,
                     append_search_notice,
                     flags=flags,
@@ -2555,7 +2631,7 @@ class AstrBotAgent:
                         job,
                         key,
                         text,
-                        forward=self.forward_progress,
+                        forward=runtime.forward_progress,
                     ),
                 )
             runtime.provider = selected
@@ -2564,27 +2640,18 @@ class AstrBotAgent:
 
         primary_runtime = build_slot_runtime(primary_resolved)
         budget_provider = primary_runtime.budget_provider
-        responses = primary_runtime.responses
         hosted_search = primary_runtime.hosted_search
         tasks.log(
             job,
             "progress_configuration",
-            forward=self.forward_progress,
+            forward=primary_runtime.forward_progress,
         )
         job["provider_id"] = provider_id
         tasks.save(job)
-        search_note = ""
         if not hosted_search:
-            search_note = "\n当前未启用 API 托管搜索。mc_web 只能读取已知 URL。"
             tasks.log(
                 job, "web_search_unavailable", reason="配置关闭或主提供商不是 Responses"
             )
-        search_note += "\n独立搜索 mc_search " + (
-            "可用，可用于搜索、打开来源和页内查找。"
-            if self.enable_alpha_search
-            else "未启用，不能使用。"
-        )
-        forward = self.forward_progress and responses
 
         def drain_main_input():
             batch = tasks.drain(job)
@@ -2737,18 +2804,24 @@ class AstrBotAgent:
                 tasks.log(job, "tool_error_loop_guard", **streak)
             job["messages"] = history
             tasks.save(job)
-            cyber_prefix = self.cyber_prompt_prefix(store=tasks.store, task=job["id"])
-            effective_system = (
-                prepend_cyber_prompt(system, cyber_prefix) if rt.cyber else system
-            )
+            effective_system = effective_system_for(rt)
+
+            def compaction_slot_options(active):
+                slot_rt = build_slot_runtime(active)
+                return (
+                    slot_rt.remote_compaction_mode,
+                    search_tool if slot_rt is rt else slot_rt.remote_search_tool,
+                    slot_rt.web_search_mode,
+                    effective_system_for(slot_rt),
+                    slot_rt.flags,
+                )
+
             compaction_options = {
                 "tools": tool_definitions,
                 "summary_rules": summary_rules,
-                "remote_compaction_mode": self.remote_compaction_mode
-                if self.enable_remote_compaction
-                else None,
+                "remote_compaction_mode": rt.remote_compaction_mode,
                 "remote_search_tool": search_tool,
-                "web_search_mode": self.web_search_mode,
+                "web_search_mode": rt.web_search_mode,
                 "failover": self.main_failover,
                 "origin": job["origin"],
                 "active_slot": rt.slot,
@@ -2757,6 +2830,7 @@ class AstrBotAgent:
                 "cyber_fallback_action": self.cyber_fallback_action,
                 "cyber_prompt_prefix": cyber_prefix,
                 "active_cyber": rt.cyber,
+                "compaction_slot_options": compaction_slot_options,
             }
             fitted = await fit_history(
                 tasks,
@@ -2834,9 +2908,7 @@ class AstrBotAgent:
             preferred_primary_id=provider_id,
             cyber_failover=self.cyber_failover,
             get_cyber_action=lambda: self.cyber_fallback_action,
-            get_cyber_prompt_active=lambda: bool(
-                self.cyber_prompt_prefix(store=tasks.store, task=job["id"])
-            ),
+            get_cyber_prompt_active=lambda: bool(cyber_prefix),
         )
         report = job.get("report")
         quoted_origin = job.get("quoted_origin")
@@ -2856,16 +2928,14 @@ class AstrBotAgent:
             + quoted_note
             + "\n规则文件：\n"
             + rules
-            + search_note
-            + "\n工具使用：文件、日志、NBT/区域与进程/JVM诊断统一用mc_query。mc_propose、mc_verify、mc_plan_finish可直接调用；按需工具先用mc_tools加载，下一次请求即可调用。"
+        )
+        tool_note = (
+            "\n工具使用：文件、日志、NBT/区域与进程/JVM诊断统一用mc_query。mc_propose、mc_verify、mc_plan_finish可直接调用；按需工具先用mc_tools加载，下一次请求即可调用。"
             "当前工具定义和帮助是参数格式依据；运行规则中的生产操作约束继续遵守。\n可按需加载的能力：\n"
             + tool_catalog()
         )
-        system += (
-            "\n本轮执行进度汇报转发已开启。commentary 会直接发到群：只在查出关键线索、方向改变或遇阻时简短同步一句，别发“我先去查状态”之类纯预告，也别输出推理过程、逐条工具日志或用 mc_say 重复。"
-            if forward
-            else "\n本轮执行进度汇报转发已关闭，commentary 仅保存本地，不通过 mc_say 绕过开关；必要提问和最终答复照常发送到群。"
-        )
+        systems = {}
+        cyber_prefix = self.cyber_prompt_prefix(store=tasks.store, task=job["id"])
         # Recovery may materialize a result and consult the current schema budget.
         await recover_step()
         if say_queued:
@@ -2900,7 +2970,7 @@ class AstrBotAgent:
                 request=ProviderRequest(
                     prompt=None,
                     contexts=[],
-                    system_prompt=system,
+                    system_prompt=effective_system_for(primary_runtime),
                     func_tool=tools,
                 ),
                 run_context=wrapper,

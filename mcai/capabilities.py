@@ -1,20 +1,23 @@
 """Small, isolated provider capability probes. No production tools are exposed."""
 
 import asyncio
-import json
 import re
 import time
 import uuid
 
 from .agent_runtime import (
+    chat_tools_compat,
     compact_responses,
     compaction_rejected,
     compaction_unsupported,
     effort_provider,
     hosted_tools,
+    is_responses_provider,
+    is_supported_provider,
     replay_compaction,
     request_provider,
     retryable,
+    review_json,
     search_compatible_call,
 )
 from .review import digest
@@ -70,36 +73,20 @@ CAPABILITY_ITEMS = frozenset(
         "review_json",
     }
 )
-BACKUP_CAPABILITY_ITEMS = frozenset(
-    {
-        "conversation",
-        "image",
-        "stream",
-        "function_call",
-        "reasoning_effort",
-        "review_json",
-    }
-)
-CYBER_CAPABILITY_ITEMS = frozenset(
-    {
-        "conversation",
-        "image",
-        "stream",
-        "function_call",
-        "reasoning_effort",
-        "review_json",
-    }
-)
+BACKUP_CAPABILITY_ITEMS = CYBER_CAPABILITY_ITEMS = CAPABILITY_ITEMS
 
 
 def _prepare_selected_provider(provider, effort):
     selected = request_provider(effort_provider(provider, effort))
     budget_field = (
         "max_output_tokens"
-        if provider.provider_config.get("type") == "openai_responses"
+        if is_responses_provider(provider)
         else "max_completion_tokens"
     )
-    selected.provider_config.setdefault("custom_extra_body", {})[budget_field] = 512
+    extra = selected.provider_config.setdefault("custom_extra_body", {})
+    if budget_field == "max_completion_tokens":
+        extra.pop("max_tokens", None)
+    extra[budget_field] = 512
     return selected
 
 
@@ -163,8 +150,8 @@ def _make_check(result, progress, providers, *, only=None):
 async def _run_basic_probes(selected, check, result, *, effort="", only=None):
     from astrbot.core.agent.tool import FunctionTool, ToolSet
 
-    async def conversation():
-        response = await selected.text_chat(
+    async def conversation(provider=selected):
+        response = await provider.text_chat(
             prompt="请只回复 MCAI_OK。",
             contexts=[],
             func_tool=None,
@@ -172,10 +159,14 @@ async def _run_basic_probes(selected, check, result, *, effort="", only=None):
         )
         return response.role != "err" and "MCAI_OK" in (response.completion_text or "")
 
-    await check(
-        "reasoning_effort" if only == "reasoning_effort" else "conversation",
-        conversation,
-    )
+    await check("conversation", conversation)
+    if only == "reasoning_effort" or (not only and not effort):
+        await check(
+            "reasoning_effort",
+            lambda: conversation(
+                selected if effort else effort_provider(selected, "medium")
+            ),
+        )
 
     async def image():
         response = await selected.text_chat(
@@ -215,7 +206,7 @@ async def _run_basic_probes(selected, check, result, *, effort="", only=None):
             def openai_schema(self, *args, **kwargs):
                 tools = super().openai_schema(*args, **kwargs)
                 for tool in tools:
-                    tool["function"]["strict"] = True
+                    tool["function"]["strict"] = is_responses_provider(selected)
                 return tools
 
         tools = EchoTools(
@@ -274,13 +265,10 @@ async def _run_basic_probes(selected, check, result, *, effort="", only=None):
 
 
 async def _run_review_probe(review, check, *, effort=""):
-    async def review_json():
+    async def probe():
         if review is None:
             raise ValueError("请先选择审核模型提供商")
-        if review.provider_config.get("type") not in (
-            "openai_responses",
-            "openai_chat_completion",
-        ):
+        if not is_supported_provider(review):
             raise ValueError("审核模型需要 OpenAI 兼容 Chat／Responses")
         provider = _prepare_selected_provider(review, effort)
         response = await provider.text_chat(
@@ -289,38 +277,17 @@ async def _run_review_probe(review, check, *, effort=""):
             func_tool=None,
             request_max_retries=1,
         )
-        return json.loads(response.completion_text) == {"decision": "allow"}
+        return review_json(response.completion_text) == {"decision": "allow"}
 
-    await check("review_json", review_json)
+    await check("review_json", probe)
 
 
-async def test_capabilities(main, review, settings, progress, *, store=None, only=None):
-    main = request_provider(main)
-    if main.provider_config.get("type") in (
-        "openai_responses",
-        "openai_chat_completion",
-    ):
-        main.client = main.client.with_options(max_retries=0)
-    if store is not None:
-        main = traced_provider(main, store, None, "能力测试")
-        if review is not None:
-            review = traced_provider(review, store, None, "审核能力测试")
-
-    result = {
-        "created": time.time(),
-        "identity": provider_identity(main, settings),
-        "review_identity": provider_identity(review, {})
-        if review is not None
-        else None,
-        "items": {},
-        "settings": settings,
-    }
-    check = _make_check(result, progress, (main, review), only=only)
-    effort = settings.get("reasoning_effort", "")
+async def _run_slot_probes(main, check, result, *, effort, store, only):
+    settings = result["settings"]
     selected = _prepare_selected_provider(main, effort)
     await _run_basic_probes(selected, check, result, effort=effort, only=only)
 
-    if main.provider_config.get("type") == "openai_responses":
+    if is_responses_provider(main):
 
         async def native_search(kind):
             response = await search_compatible_call(
@@ -337,15 +304,8 @@ async def test_capabilities(main, review, settings, progress, *, store=None, onl
             )
             return any(item.type == "web_search_call" for item in response.output)
 
-        passed = await check("web_search", lambda: native_search("web_search"))
-        if only == "web_search_preview" or (
-            not only
-            and not passed
-            and result["items"]["web_search"]["status"] == "unsupported"
-        ):
-            await check(
-                "web_search_preview", lambda: native_search("web_search_preview")
-            )
+        await check("web_search", lambda: native_search("web_search"))
+        await check("web_search_preview", lambda: native_search("web_search_preview"))
 
         async def progress_update():
             response = await selected.text_chat(
@@ -398,28 +358,22 @@ async def test_capabilities(main, review, settings, progress, *, store=None, onl
         await check(
             "remote_compaction", lambda: remote_compaction("compaction_trigger")
         )
-        if only == "remote_compaction_compact" or (
-            not only and result["items"]["remote_compaction"]["status"] == "unsupported"
-        ):
-            await check(
-                "remote_compaction_compact",
-                lambda: remote_compaction("responses_compact"),
-            )
+        await check(
+            "remote_compaction_compact", lambda: remote_compaction("responses_compact")
+        )
     else:
-        result["items"]["web_search"] = {
-            "status": "unsupported",
-            "error": "托管搜索需要 Responses 提供商",
-        }
-        result["items"]["progress"] = {
-            "status": "unsupported",
-            "error": "commentary 执行进度汇报需要 Responses 提供商",
-        }
-        result["items"][
-            only if only == "remote_compaction_compact" else "remote_compaction"
-        ] = {
-            "status": "unsupported",
-            "error": "远程压缩需要 Responses 提供商",
-        }
+        for name in (
+            "web_search",
+            "web_search_preview",
+            "progress",
+            "remote_compaction",
+            "remote_compaction_compact",
+        ):
+            if only is None or only == name:
+                result["items"][name] = {
+                    "status": "unsupported",
+                    "error": "此能力需要 Responses 提供商",
+                }
 
     session_id = uuid.uuid4().hex
     search = await check(
@@ -458,15 +412,79 @@ async def test_capabilities(main, review, settings, progress, *, store=None, onl
                 store=store,
             ),
         )
-    elif only in ("alpha_open", "alpha_find"):
-        result["items"][only] = {
-            "status": "failed",
-            "error": "前置 alpha/search 未取得搜索结果",
-        }
+    else:
+        for name in ("alpha_open", "alpha_find"):
+            if only is None or only == name:
+                result["items"][name] = {
+                    "status": "unobserved",
+                    "error": "前置 alpha/search 未取得搜索结果",
+                }
 
-    await _run_review_probe(
-        review, check, effort=settings.get("review_reasoning_effort", "")
+
+async def _test_slot(
+    main,
+    review,
+    settings,
+    progress,
+    *,
+    target,
+    effort_key,
+    review_effort_key,
+    store,
+    only,
+):
+    def prepare(provider, stage):
+        if provider is None or not is_supported_provider(provider):
+            return provider
+        selected = request_provider(provider)
+        if store is not None:
+            selected = traced_provider(selected, store, None, stage)
+        elif hasattr(selected, "client"):
+            selected.client = selected.client.with_options(max_retries=0)
+        return chat_tools_compat(selected, probe_budget=True)
+
+    if main is not None and not is_supported_provider(main):
+        raise ValueError("排障模型仅支持 OpenAI 兼容 Chat／Responses 提供商")
+    label = {
+        "primary": "",
+        "backup": "备用",
+        "cyber_primary": "Cyber 退避主模型",
+        "cyber_backup": "Cyber 退避备用模型",
+    }[target]
+    review_settings = (
+        {review_effort_key: settings.get(review_effort_key, "")}
+        if target == "backup"
+        else {}
     )
+    result = {
+        "created": time.time(),
+        "target": target,
+        "identity": provider_identity(main, settings) if main is not None else None,
+        "items": {},
+        "settings": settings,
+    }
+    cyber = target.startswith("cyber_")
+    if not cyber:
+        result["review_identity"] = (
+            provider_identity(review, review_settings) if review is not None else None
+        )
+    check = _make_check(result, progress, (main, review), only=only)
+    main_probe = prepare(main, f"{label}能力测试")
+    if main_probe is not None:
+        await _run_slot_probes(
+            main_probe,
+            check,
+            result,
+            effort=settings.get(effort_key, ""),
+            store=store,
+            only=only,
+        )
+    if main is not None or review is not None:
+        await _run_review_probe(
+            main_probe if cyber else prepare(review, f"{label}审核能力测试"),
+            check,
+            effort=settings.get(review_effort_key, ""),
+        )
     if only:
         result["items"] = {
             only: result["items"].get(
@@ -478,67 +496,36 @@ async def test_capabilities(main, review, settings, progress, *, store=None, onl
     return result
 
 
+async def test_capabilities(main, review, settings, progress, *, store=None, only=None):
+    return await _test_slot(
+        main,
+        review,
+        settings,
+        progress,
+        target="primary",
+        effort_key="reasoning_effort",
+        review_effort_key="review_reasoning_effort",
+        store=store,
+        only=only,
+    )
+
+
 async def test_backup_capabilities(
     backup_main, backup_review, settings, progress, *, store=None, only=None
 ):
     if backup_main is None and backup_review is None:
         raise ValueError("请先选择备用排障模型或备用审核模型")
-    main = None
-    if backup_main is not None:
-        main = request_provider(backup_main)
-        if main.provider_config.get("type") in (
-            "openai_responses",
-            "openai_chat_completion",
-        ) and hasattr(main, "client"):
-            main.client = main.client.with_options(max_retries=0)
-        if store is not None:
-            main = traced_provider(main, store, None, "备用能力测试")
-    review = None
-    if backup_review is not None:
-        review = request_provider(backup_review)
-        if review.provider_config.get("type") in (
-            "openai_responses",
-            "openai_chat_completion",
-        ) and hasattr(review, "client"):
-            review.client = review.client.with_options(max_retries=0)
-        if store is not None:
-            review = traced_provider(review, store, None, "备用审核能力测试")
-
-    review_settings = {
-        "backup_review_reasoning_effort": settings.get(
-            "backup_review_reasoning_effort", ""
-        )
-    }
-    result = {
-        "created": time.time(),
-        "target": "backup",
-        "identity": provider_identity(main, settings) if main is not None else None,
-        "review_identity": provider_identity(review, review_settings)
-        if review is not None
-        else None,
-        "items": {},
-        "settings": settings,
-    }
-    check = _make_check(result, progress, (main, review), only=only)
-    if main is not None:
-        effort = settings.get("backup_reasoning_effort", "")
-        selected = _prepare_selected_provider(main, effort)
-        await _run_basic_probes(selected, check, result, effort=effort, only=only)
-    if review is not None:
-        await _run_review_probe(
-            review,
-            check,
-            effort=settings.get("backup_review_reasoning_effort", ""),
-        )
-    if only:
-        result["items"] = {
-            only: result["items"].get(
-                only, {"status": "unsupported", "error": "当前备用模型未配置此测试"}
-            )
-        }
-    result["complete"] = True
-    progress(result)
-    return result
+    return await _test_slot(
+        backup_main,
+        backup_review,
+        settings,
+        progress,
+        target="backup",
+        effort_key="backup_reasoning_effort",
+        review_effort_key="backup_review_reasoning_effort",
+        store=store,
+        only=only,
+    )
 
 
 async def test_cyber_capabilities(
@@ -547,36 +534,17 @@ async def test_cyber_capabilities(
     label = "Cyber 退避备用模型" if target == "cyber_backup" else "Cyber 退避主模型"
     if provider is None:
         raise ValueError(f"请先选择{label}")
-    selected_base = request_provider(provider)
-    if selected_base.provider_config.get("type") in (
-        "openai_responses",
-        "openai_chat_completion",
-    ) and hasattr(selected_base, "client"):
-        selected_base.client = selected_base.client.with_options(max_retries=0)
-    if store is not None:
-        selected_base = traced_provider(selected_base, store, None, f"{label}能力测试")
-
-    result = {
-        "created": time.time(),
-        "target": target,
-        "identity": provider_identity(selected_base, settings),
-        "items": {},
-        "settings": settings,
-    }
-    check = _make_check(result, progress, (selected_base,), only=only)
-    effort = settings.get(effort_key, "")
-    selected = _prepare_selected_provider(selected_base, effort)
-    await _run_basic_probes(selected, check, result, effort=effort, only=only)
-    await _run_review_probe(selected_base, check, effort=effort)
-    if only:
-        result["items"] = {
-            only: result["items"].get(
-                only, {"status": "unsupported", "error": f"当前{label}不支持此测试"}
-            )
-        }
-    result["complete"] = True
-    progress(result)
-    return result
+    return await _test_slot(
+        provider,
+        None,
+        settings,
+        progress,
+        target=target,
+        effort_key=effort_key,
+        review_effort_key=effort_key,
+        store=store,
+        only=only,
+    )
 
 
 def detected_settings(result):

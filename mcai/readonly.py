@@ -25,11 +25,14 @@ from .agent_runtime import (
     ModelFailover,
     ResolvedProvider,
     cap_reasoning_effort,
+    chat_tools_compat,
     check_response,
     collect_stream,
     cybersecurity_risk_error,
     effort_provider,
     extract_final_text,
+    is_responses_provider,
+    is_supported_provider,
     malformed_tool_calls,
     model_retry_delay,
     plain_group_text,
@@ -594,10 +597,7 @@ async def run_question(
         event.unified_msg_origin
     )
     primary_raw = await context.provider_manager.get_provider_by_id(provider_id)
-    if primary_raw is None or primary_raw.provider_config.get("type") not in (
-        "openai_chat_completion",
-        "openai_responses",
-    ):
+    if not is_supported_provider(primary_raw):
         return "请先配置支持工具调用的 OpenAI 兼容模型。"
     slot_providers = {}
 
@@ -618,9 +618,7 @@ async def run_question(
             "只读问答",
             count_for_task=False,
         )
-        if wrapped.provider_config.get("type") == "openai_responses" and hasattr(
-            wrapped, "client"
-        ):
+        if is_responses_provider(wrapped) and hasattr(wrapped, "client"):
             wrapped = responses_include_provider(
                 wrapped,
                 lambda error: trace_event(
@@ -637,6 +635,7 @@ async def run_question(
                     error=error,
                 ),
             )
+        wrapped = chat_tools_compat(wrapped)
         wrapped.provider_config["max_context_tokens"] = 0
         runtime = SimpleNamespace(
             provider=wrapped,

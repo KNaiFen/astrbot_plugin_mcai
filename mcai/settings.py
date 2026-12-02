@@ -20,12 +20,18 @@ from astrbot.api.web import (
     stream_response,
 )
 
-from .agent_runtime import CYBER_FALLBACK_ACTIONS
-from .astrbot_agent import AstrBotAgent
+from .agent_runtime import (
+    CYBER_FALLBACK_ACTIONS,
+    is_supported_provider,
+    provider_protocol,
+)
+from .astrbot_agent import (
+    SLOT_CAPABILITY_DEFAULTS,
+    SLOT_CAPABILITY_FIELDS,
+    AstrBotAgent,
+)
 from .capabilities import (
-    BACKUP_CAPABILITY_ITEMS,
     CAPABILITY_ITEMS,
-    CYBER_CAPABILITY_ITEMS,
     detected_settings,
     provider_identity,
     test_backup_capabilities,
@@ -1121,10 +1127,27 @@ class Settings:
                 )
             )
             fields = {key: value for key, value in body.items() if key in schema}
-            types = {"string": str, "int": int, "bool": bool, "list": list}
+            types = {
+                "string": str,
+                "int": int,
+                "bool": bool,
+                "list": list,
+                "object": dict,
+            }
+
+            def validate_field(field, value, spec):
+                if type(value) is not types[spec["type"]]:
+                    raise ValueError(f"{field} 类型不正确")
+                if spec["type"] == "object":
+                    for key, item in value.items():
+                        if key not in spec["items"]:
+                            raise ValueError(f"{field}.{key} 不是有效配置项")
+                        validate_field(f"{field}.{key}", item, spec["items"][key])
+                elif "options" in spec and value not in spec["options"]:
+                    raise ValueError(f"{field} 仅支持 {' 或 '.join(spec['options'])}")
+
             for key, value in fields.items():
-                if type(value) is not types[schema[key]["type"]]:
-                    raise ValueError(f"{key} 类型不正确")
+                validate_field(key, value, schema[key])
             if "host_token" in fields and not fields["host_token"].strip():
                 del fields["host_token"]
             if any(
@@ -1185,10 +1208,7 @@ class Settings:
             ):
                 if fields.get(key):
                     provider = await self.provider(fields[key])
-                    if provider.provider_config.get("type") not in (
-                        "openai_chat_completion",
-                        "openai_responses",
-                    ):
+                    if not is_supported_provider(provider):
                         if key in ("cyber_provider_id", "cyber_backup_provider_id"):
                             raise ValueError(
                                 "Cyber 退避模型（含备用）仅支持 OpenAI 兼容 Chat／Responses 提供商"
@@ -1241,6 +1261,13 @@ class Settings:
                     raise ValueError(
                         "任务或能力测试正在运行，请暂停任务或等待操作完成后保存 A 配置"
                     )
+                for field in SLOT_CAPABILITY_FIELDS.values():
+                    if field in fields:
+                        fields[field] = {
+                            **SLOT_CAPABILITY_DEFAULTS,
+                            **plugin.config.get(field, {}),
+                            **fields[field],
+                        }
                 config = {**plugin.config, **fields}
                 client = self.connection_client(fields)
                 agent = AstrBotAgent(
@@ -1270,6 +1297,9 @@ class Settings:
                         "cyber_backup_reasoning_effort", ""
                     ),
                     enable_cyber_prompt=config.get("enable_cyber_prompt", False),
+                    backup_capabilities=config.get("backup_capabilities"),
+                    cyber_capabilities=config.get("cyber_capabilities"),
+                    cyber_backup_capabilities=config.get("cyber_backup_capabilities"),
                     reasoning_effort=config.get("reasoning_effort", ""),
                     forward_progress=config.get("forward_progress", False),
                     enable_web_search=config.get("enable_web_search", True),
@@ -1332,6 +1362,10 @@ class Settings:
                     for key, value in plugin.config.items()
                     if key not in ("host_token", "curseforge_api_key")
                 },
+                **{
+                    field: {**SLOT_CAPABILITY_DEFAULTS, **plugin.config.get(field, {})}
+                    for field in SLOT_CAPABILITY_FIELDS.values()
+                },
             },
             "host_token_configured": bool(plugin.config.get("host_token")),
             "curseforge_configured": bool(plugin.config.get("curseforge_api_key")),
@@ -1355,6 +1389,7 @@ class Settings:
                     ),
                     "model": provider.get_model(),
                     "type": provider.provider_config.get("type", ""),
+                    "protocol": provider_protocol(provider) or "",
                 }
                 for provider in providers
             ],
@@ -1414,331 +1449,134 @@ class Settings:
         return {"cancelled": True}
 
     async def capabilities(self):
-        if request.method == "GET":
-            stale = False
-            if self.result:
-                main = await self.plugin.context.provider_manager.get_provider_by_id(
-                    self.plugin.config.get("provider_id", "")
-                )
-                review = await self.plugin.context.provider_manager.get_provider_by_id(
-                    self.plugin.config.get("review_provider_id", "")
-                )
-                settings = {
-                    key: self.plugin.config.get(key, "")
-                    for key in (
-                        "provider_id",
-                        "review_provider_id",
-                        "reasoning_effort",
-                        "review_reasoning_effort",
-                    )
-                }
-                settings["web_search_mode"] = self.plugin.config.get(
-                    "web_search_mode", "cached"
-                )
-                stale = (
-                    main is None
-                    or provider_identity(main, settings) != self.result.get("identity")
-                    or (provider_identity(review, {}) if review is not None else None)
-                    != self.result.get("review_identity")
-                )
-            backup_stale = False
-            if self.backup_result:
-                b_main_id = self.plugin.config.get("backup_provider_id", "")
-                b_review_id = self.plugin.config.get("backup_review_provider_id", "")
-                b_main = (
-                    await self.plugin.context.provider_manager.get_provider_by_id(
-                        b_main_id
-                    )
-                    if b_main_id
-                    else None
-                )
-                b_review = (
-                    await self.plugin.context.provider_manager.get_provider_by_id(
-                        b_review_id
-                    )
-                    if b_review_id
-                    else None
-                )
-                b_settings = {
-                    key: self.plugin.config.get(key, "")
-                    for key in (
-                        "backup_provider_id",
-                        "backup_review_provider_id",
-                        "backup_reasoning_effort",
-                        "backup_review_reasoning_effort",
-                    )
-                }
-                b_review_settings = {
-                    "backup_review_reasoning_effort": b_settings[
+        config = self.plugin.config
+        manager = self.plugin.context.provider_manager
+        slots = {
+            "primary": (
+                "provider_id",
+                "reasoning_effort",
+                "review_provider_id",
+                "review_reasoning_effort",
+                "result",
+                "latest",
+                "排障模型",
+            ),
+            "backup": (
+                "backup_provider_id",
+                "backup_reasoning_effort",
+                "backup_review_provider_id",
+                "backup_review_reasoning_effort",
+                "backup_result",
+                "backup_latest",
+                "备用排障模型",
+            ),
+            "cyber_primary": (
+                "cyber_provider_id",
+                "cyber_reasoning_effort",
+                None,
+                None,
+                "cyber_primary_result",
+                "cyber_primary_latest",
+                "Cyber 退避主模型",
+            ),
+            "cyber_backup": (
+                "cyber_backup_provider_id",
+                "cyber_backup_reasoning_effort",
+                None,
+                None,
+                "cyber_backup_result",
+                "cyber_backup_latest",
+                "Cyber 退避备用模型",
+            ),
+        }
+
+        def probe_settings(target):
+            provider_key, effort_key, review_key, review_effort_key, *_ = slots[target]
+            fields = (provider_key, effort_key)
+            if review_key:
+                fields += (review_key, review_effort_key)
+            settings = {key: config.get(key, "") for key in fields}
+            block = SLOT_CAPABILITY_FIELDS.get(target)
+            source = config.get(block, {}) if block else config
+            settings["web_search_mode"] = source.get("web_search_mode", "cached")
+            return settings
+
+        def identity(main, review, target, settings):
+            review_settings = (
+                {
+                    "backup_review_reasoning_effort": settings[
                         "backup_review_reasoning_effort"
                     ]
                 }
-                backup_stale = (
-                    provider_identity(b_main, b_settings)
-                    if b_main is not None
-                    else None
-                ) != self.backup_result.get("identity") or (
-                    provider_identity(b_review, b_review_settings)
-                    if b_review is not None
-                    else None
-                ) != self.backup_result.get("review_identity")
-
-            async def cyber_stale_for(saved, provider_key, effort_key):
-                if not saved:
-                    return False
-                pid = self.plugin.config.get(provider_key, "")
-                prov = (
-                    await self.plugin.context.provider_manager.get_provider_by_id(pid)
-                    if pid
-                    else None
-                )
-                c_settings = {
-                    provider_key: pid,
-                    effort_key: self.plugin.config.get(effort_key, ""),
-                }
-                return prov is None or provider_identity(prov, c_settings) != saved.get(
-                    "identity"
-                )
-
-            cyber_primary_stale = await cyber_stale_for(
-                self.cyber_primary_result,
-                "cyber_provider_id",
-                "cyber_reasoning_effort",
+                if target == "backup"
+                else {}
             )
-            cyber_backup_stale = await cyber_stale_for(
-                self.cyber_backup_result,
-                "cyber_backup_provider_id",
-                "cyber_backup_reasoning_effort",
+            return (
+                provider_identity(main, settings) if main is not None else None,
+                provider_identity(review, review_settings)
+                if review is not None
+                else None,
             )
+
+        if request.method == "GET":
             running = bool(self.worker and not self.worker.done())
-            return {
+            response = {
                 "running": running,
                 "running_target": self.running_target if running else None,
-                "result": self.result,
-                "stale": stale,
-                "backup_result": self.backup_result,
-                "backup_stale": backup_stale,
-                "cyber_primary_result": self.cyber_primary_result,
-                "cyber_primary_stale": cyber_primary_stale,
-                "cyber_backup_result": self.cyber_backup_result,
-                "cyber_backup_stale": cyber_backup_stale,
             }
+            for target, (provider_key, _, review_key, _, attr, _, _) in slots.items():
+                saved = getattr(self, attr)
+                response[attr] = saved
+                stale = False
+                if saved:
+                    settings = probe_settings(target)
+                    main = (
+                        await manager.get_provider_by_id(settings[provider_key])
+                        if settings[provider_key]
+                        else None
+                    )
+                    review = (
+                        await manager.get_provider_by_id(settings[review_key])
+                        if review_key and settings[review_key]
+                        else None
+                    )
+                    stale = identity(main, review, target, settings) != (
+                        saved.get("identity"),
+                        saved.get("review_identity"),
+                    )
+                response["stale" if target == "primary" else f"{target}_stale"] = stale
+            return response
+
         body = await request.json() if request.method == "POST" else {}
         target = body.get("target", "primary") if isinstance(body, dict) else "primary"
-        if target not in ("primary", "backup", "cyber_primary", "cyber_backup"):
+        if not isinstance(target, str) or target not in slots:
             raise ValueError("未知的能力测试目标")
         only = body.get("only") if isinstance(body, dict) else None
-        allowed_items = (
-            CYBER_CAPABILITY_ITEMS
-            if target in ("cyber_primary", "cyber_backup")
-            else BACKUP_CAPABILITY_ITEMS
-            if target == "backup"
-            else CAPABILITY_ITEMS
-        )
         if only is not None and (
-            not isinstance(only, str) or only not in allowed_items
+            not isinstance(only, str) or only not in CAPABILITY_ITEMS
         ):
             raise ValueError("未知的单项能力测试")
         if self.worker and not self.worker.done():
             raise ValueError("能力测试已在运行")
         if self.plugin.tasks.workers:
             raise ValueError("请先暂停排障任务，再测试模型能力")
-        if target in ("cyber_primary", "cyber_backup"):
-            is_cyber_backup = target == "cyber_backup"
-            provider_key = (
-                "cyber_backup_provider_id" if is_cyber_backup else "cyber_provider_id"
-            )
-            effort_key = (
-                "cyber_backup_reasoning_effort"
-                if is_cyber_backup
-                else "cyber_reasoning_effort"
-            )
-            store_key = (
-                "cyber_backup_latest" if is_cyber_backup else "cyber_primary_latest"
-            )
-            attr_name = (
-                "cyber_backup_result" if is_cyber_backup else "cyber_primary_result"
-            )
-            label = "Cyber 退避备用模型" if is_cyber_backup else "Cyber 退避主模型"
-            c_settings = {
-                provider_key: self.plugin.config.get(provider_key, ""),
-                effort_key: self.plugin.config.get(effort_key, ""),
-            }
-            if not c_settings[provider_key]:
-                raise ValueError(f"请先选择{label}")
-            cyber_provider = await self.provider(c_settings[provider_key])
-            if cyber_provider.provider_config.get("type") not in (
-                "openai_chat_completion",
-                "openai_responses",
-            ):
-                raise ValueError(f"{label}仅支持 OpenAI 兼容 Chat／Responses 提供商")
-            previous = getattr(self, attr_name)
 
-            def cyber_progress(result):
-                if (
-                    only
-                    and previous
-                    and result.get("identity") == previous.get("identity")
-                    and "items" in result
-                ):
-                    items = (
-                        {only: result["items"][only]} if only in result["items"] else {}
-                    )
-                    result = {**result, "items": {**previous["items"], **items}}
-                setattr(self, attr_name, result)
-                self.plugin.store.save("capability_test", store_key, result)
-
-            async def run_cyber():
-                try:
-                    result = await test_cyber_capabilities(
-                        cyber_provider,
-                        c_settings,
-                        cyber_progress,
-                        target=target,
-                        effort_key=effort_key,
-                        store=self.plugin.store,
-                        only=only,
-                    )
-                    cyber_progress(result)
-                except asyncio.CancelledError:
-                    current = getattr(self, attr_name)
-                    if current:
-                        current["cancelled"] = True
-                        cyber_progress(current)
-                    raise
-                except Exception as exc:
-                    self.plugin.store.log("capability_test_error", error=str(exc))
-                    current = getattr(self, attr_name) or {}
-                    cyber_progress(
-                        {
-                            **current,
-                            "error": str(exc),
-                            "complete": True,
-                        }
-                    )
-                finally:
-                    self.running_target = None
-
-            setattr(self, attr_name, None)
-            self.running_target = target
-            self.worker = asyncio.create_task(run_cyber())
-            return {"started": True, "target": target}
-        if target == "backup":
-            b_settings = {
-                key: self.plugin.config.get(key, "")
-                for key in (
-                    "backup_provider_id",
-                    "backup_review_provider_id",
-                    "backup_reasoning_effort",
-                    "backup_review_reasoning_effort",
-                )
-            }
-            if (
-                not b_settings["backup_provider_id"]
-                and not b_settings["backup_review_provider_id"]
-            ):
+        provider_key, effort_key, review_key, _, attr, store_key, label = slots[target]
+        settings = probe_settings(target)
+        main_id, review_id = settings[provider_key], settings.get(review_key)
+        if not main_id and (target != "backup" or not review_id):
+            if target == "backup":
                 raise ValueError("请先选择备用排障模型或备用审核模型")
-            backup_main = (
-                await self.provider(b_settings["backup_provider_id"])
-                if b_settings["backup_provider_id"]
-                else None
-            )
-            if backup_main is not None and backup_main.provider_config.get(
-                "type"
-            ) not in (
-                "openai_chat_completion",
-                "openai_responses",
-            ):
-                raise ValueError(
-                    "备用排障模型仅支持 OpenAI 兼容 Chat／Responses 提供商"
-                )
-            backup_review = (
-                await self.provider(b_settings["backup_review_provider_id"])
-                if b_settings["backup_review_provider_id"]
-                else None
-            )
-            if backup_review is not None and backup_review.provider_config.get(
-                "type"
-            ) not in (
-                "openai_chat_completion",
-                "openai_responses",
-            ):
-                raise ValueError(
-                    "备用审核模型仅支持 OpenAI 兼容 Chat／Responses 提供商"
-                )
-            previous = self.backup_result
+            if target != "primary":
+                raise ValueError(f"请先选择{label}")
+        main = await self.provider(main_id) if main_id or target == "primary" else None
+        review = await self.provider(review_id) if review_id else None
+        if main is not None and not is_supported_provider(main):
+            raise ValueError(f"{label}仅支持 OpenAI 兼容 Chat／Responses 提供商")
+        if review is not None and not is_supported_provider(review):
+            raise ValueError("审核模型仅支持 OpenAI 兼容 Chat／Responses 提供商")
 
-            def backup_progress(result):
-                if (
-                    only
-                    and previous
-                    and (result.get("identity"), result.get("review_identity"))
-                    == (previous.get("identity"), previous.get("review_identity"))
-                    and "items" in result
-                ):
-                    items = (
-                        {only: result["items"][only]} if only in result["items"] else {}
-                    )
-                    result = {**result, "items": {**previous["items"], **items}}
-                self.backup_result = result
-                self.plugin.store.save("capability_test", "backup_latest", result)
-
-            async def run_backup():
-                try:
-                    result = await test_backup_capabilities(
-                        backup_main,
-                        backup_review,
-                        b_settings,
-                        backup_progress,
-                        store=self.plugin.store,
-                        only=only,
-                    )
-                    backup_progress(result)
-                except asyncio.CancelledError:
-                    if self.backup_result:
-                        self.backup_result["cancelled"] = True
-                        backup_progress(self.backup_result)
-                    raise
-                except Exception as exc:
-                    self.plugin.store.log("capability_test_error", error=str(exc))
-                    self.backup_result = {
-                        **(self.backup_result or {}),
-                        "error": str(exc),
-                        "complete": True,
-                    }
-                    backup_progress(self.backup_result)
-                finally:
-                    self.running_target = None
-
-            self.backup_result = None
-            self.running_target = "backup"
-            self.worker = asyncio.create_task(run_backup())
-            return {"started": True, "target": "backup"}
-        settings = {
-            key: self.plugin.config.get(key, "")
-            for key in (
-                "provider_id",
-                "review_provider_id",
-                "reasoning_effort",
-                "review_reasoning_effort",
-            )
-        }
-        settings["web_search_mode"] = self.plugin.config.get(
-            "web_search_mode", "cached"
-        )
-        main = await self.provider(settings["provider_id"])
-        if main.provider_config.get("type") not in (
-            "openai_chat_completion",
-            "openai_responses",
-        ):
-            raise ValueError("排障模型仅支持 OpenAI 兼容 Chat／Responses 提供商")
-        review = (
-            await self.provider(settings["review_provider_id"])
-            if settings["review_provider_id"]
-            else None
-        )
-
-        previous = self.result
+        previous = getattr(self, attr)
 
         def progress(result):
             if (
@@ -1750,65 +1588,76 @@ class Settings:
             ):
                 items = {only: result["items"][only]} if only in result["items"] else {}
                 result = {**result, "items": {**previous["items"], **items}}
-            self.result = result
-            self.plugin.store.save("capability_test", "latest", result)
+            setattr(self, attr, result)
+            self.plugin.store.save("capability_test", store_key, result)
 
         async def run():
             try:
-                result = await test_capabilities(
-                    main,
-                    review,
-                    settings,
-                    progress,
-                    store=self.plugin.store,
-                    only=only,
-                )
-                if only:
-                    progress(result)
-                    return
-                changes = detected_settings(result)
-                await self.plugin.config.save_config_async(changes)
-                agent = self.plugin.tasks.agent
-                agent.enable_web_search = self.plugin.config.get(
-                    "enable_web_search", True
-                )
-                agent.web_search_tool_type = self.plugin.config.get(
-                    "web_search_tool_type", "web_search"
-                )
-                agent.enable_alpha_search = self.plugin.config.get(
-                    "enable_alpha_search", False
-                )
-                agent.forward_progress = self.plugin.config.get(
-                    "forward_progress", False
-                )
-                agent.enable_remote_compaction = self.plugin.config.get(
-                    "enable_remote_compaction", False
-                )
-                agent.remote_compaction_mode = self.plugin.config.get(
-                    "remote_compaction_mode", "compaction_trigger"
-                )
-                result["applied"] = changes
+                kwargs = {"store": self.plugin.store, "only": only}
+                if target == "primary":
+                    result = await test_capabilities(
+                        main, review, settings, progress, **kwargs
+                    )
+                elif target == "backup":
+                    result = await test_backup_capabilities(
+                        main, review, settings, progress, **kwargs
+                    )
+                else:
+                    result = await test_cyber_capabilities(
+                        main,
+                        settings,
+                        progress,
+                        target=target,
+                        effort_key=effort_key,
+                        **kwargs,
+                    )
+                if only is None and main is not None:
+                    changes = detected_settings(result)
+                    block = SLOT_CAPABILITY_FIELDS.get(target)
+                    if changes:
+                        updated = (
+                            {
+                                **SLOT_CAPABILITY_DEFAULTS,
+                                **config.get(block, {}),
+                                **changes,
+                            }
+                            if block
+                            else changes
+                        )
+                        if not await config.save_config_async(
+                            {block: updated} if block else changes
+                        ):
+                            raise ValueError(
+                                "能力配置已被更新的保存请求替代，请重新测试"
+                            )
+                        agent = self.plugin.tasks.agent
+                        if block:
+                            setattr(agent, block, updated)
+                        else:
+                            for key, value in changes.items():
+                                setattr(agent, key, value)
+                    result["applied"] = changes
                 progress(result)
             except asyncio.CancelledError:
-                if self.result:
-                    self.result["cancelled"] = True
-                    progress(self.result)
+                if current := getattr(self, attr):
+                    progress({**current, "cancelled": True})
                 raise
             except Exception as exc:
                 self.plugin.store.log("capability_test_error", error=str(exc))
-                self.result = {
-                    **(self.result or {}),
-                    "error": str(exc),
-                    "complete": True,
-                }
-                progress(self.result)
+                progress(
+                    {**(getattr(self, attr) or {}), "error": str(exc), "complete": True}
+                )
             finally:
                 self.running_target = None
 
-        self.result = None
-        self.running_target = "primary"
+        setattr(self, attr, None)
+        self.running_target = target
         self.worker = asyncio.create_task(run())
-        return {"started": True}
+        return (
+            {"started": True}
+            if target == "primary"
+            else {"started": True, "target": target}
+        )
 
     async def close(self):
         self.retention_worker.cancel()

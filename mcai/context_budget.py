@@ -18,6 +18,7 @@ from .agent_runtime import (
     cybersecurity_risk_error,
     effort_provider,
     hosted_tools,
+    is_responses_provider,
     model_request,
     prepend_cyber_prompt,
     prompt_cache_key_rejected,
@@ -587,6 +588,7 @@ async def remote_checkpoint(
     cyber_fallback_action="pause",
     cyber_prompt_prefix=None,
     active_cyber=False,
+    compaction_slot_options=None,
 ):
     def build_remote(slot_provider, slot_flags):
         selected = request_provider(slot_provider)
@@ -596,7 +598,9 @@ async def remote_checkpoint(
         selected = traced_provider(selected, tasks.store, job["id"], "上下文压缩")
         return selected, slot_flags
 
-    async def build_parameters(selected, slot_flags, slot_system):
+    async def build_parameters(
+        selected, slot_flags, slot_system, mode, search_tool, search_mode
+    ):
         contexts, _ = sanitize_contexts_by_modalities(
             original, selected.provider_config.get("modalities")
         )
@@ -643,7 +647,7 @@ async def remote_checkpoint(
                 parameters["tools"] = combined_tools
         return parameters
 
-    async def run_compact(selected, parameters, slot_flags):
+    async def run_compact(selected, parameters, slot_flags, mode):
         async def send(**kwargs):
             return await compact_responses(selected.client, mode, **kwargs)
 
@@ -684,15 +688,18 @@ async def remote_checkpoint(
     used_provider = provider
     used_parameters = None
     used_system = system
+    used_mode = mode
     if failover is None:
         base_flags = flags if flags is not None else job
         selected, slot_flags = build_remote(provider, base_flags)
-        used_parameters = await build_parameters(selected, slot_flags, system)
+        used_parameters = await build_parameters(
+            selected, slot_flags, system, mode, search_tool, search_mode
+        )
         status, value = await model_request(
             tasks,
             job,
             "上下文压缩",
-            lambda: run_compact(selected, used_parameters, slot_flags),
+            lambda: run_compact(selected, used_parameters, slot_flags, mode),
             3,
             pause_on_error=True,
             check_stop=True,
@@ -701,7 +708,7 @@ async def remote_checkpoint(
         prepared_slots = {}
 
         async def compact_slot(active):
-            nonlocal used_provider, used_parameters, used_system
+            nonlocal used_provider, used_parameters, used_system, used_mode
             same_slot = (
                 active.cyber == active_cyber
                 and active.slot == active_slot
@@ -712,19 +719,42 @@ async def remote_checkpoint(
                 if same_slot
                 else effort_provider(active.provider, active.effort)
             )
-            if slot_provider.provider_config.get("type") != "openai_responses":
+            if not is_responses_provider(slot_provider):
                 return (
                     "fallback",
                     "cyber_not_responses" if active.cyber else "backup_not_responses",
                 )
-            is_normal_primary = (not active.cyber) and active.slot == "primary"
-            slot_flags = (
-                job
-                if is_normal_primary
-                else job.setdefault("backup_provider_flags", {}).setdefault(
-                    active.provider_id, {}
+            if compaction_slot_options is not None:
+                (
+                    slot_mode,
+                    slot_search_tool,
+                    slot_search_mode,
+                    slot_system,
+                    slot_flags,
+                ) = compaction_slot_options(active)
+                if not slot_mode:
+                    return (
+                        "fallback",
+                        "cyber_disabled" if active.cyber else "backup_disabled",
+                    )
+            else:
+                slot_mode, slot_search_tool, slot_search_mode = (
+                    mode,
+                    search_tool,
+                    search_mode,
                 )
-            )
+                slot_system = (
+                    prepend_cyber_prompt(system, cyber_prompt_prefix)
+                    if active.cyber and not active_cyber
+                    else system
+                )
+                slot_flags = (
+                    job
+                    if not active.cyber and active.slot == "primary"
+                    else job.setdefault("backup_provider_flags", {}).setdefault(
+                        active.provider_id, {}
+                    )
+                )
             if slot_flags.get("remote_compaction_disabled"):
                 if active.cyber and not active_cyber:
                     return ("fallback", "cyber_unsupported")
@@ -736,15 +766,17 @@ async def remote_checkpoint(
                     and active_slot == "primary"
                     else "unsupported",
                 )
-            slot_system = (
-                prepend_cyber_prompt(system, cyber_prompt_prefix)
-                if active.cyber and not active_cyber
-                else system
-            )
             key = (active.cyber, active.slot, active.provider_id, active.effort)
             if key not in prepared_slots:
                 selected, slot_flags = build_remote(slot_provider, slot_flags)
-                params = await build_parameters(selected, slot_flags, slot_system)
+                params = await build_parameters(
+                    selected,
+                    slot_flags,
+                    slot_system,
+                    slot_mode,
+                    slot_search_tool,
+                    slot_search_mode,
+                )
                 prepared_slots[key] = (
                     slot_provider,
                     selected,
@@ -758,7 +790,8 @@ async def remote_checkpoint(
             used_provider = slot_provider
             used_parameters = params
             used_system = slot_system
-            status, value = await run_compact(selected, params, slot_flags)
+            used_mode = slot_mode
+            status, value = await run_compact(selected, params, slot_flags, slot_mode)
             if status == "fallback" and (
                 (active.cyber and not active_cyber)
                 or (
@@ -793,11 +826,11 @@ async def remote_checkpoint(
             cyber_prompt_active=bool((cyber_prompt_prefix or "").strip()),
         )
     if status == "fallback":
-        return (value, None)
+        return (value, None, used_mode)
     response = value
     items = replay_compaction(response)
     if not items or response.usage is None or response.usage.output_tokens is None:
-        return ("missing_compaction", None)
+        return ("missing_compaction", None, used_mode)
     if not any("compaction_items" in item for item in original):
         record_usage(
             tasks.store,
@@ -822,7 +855,7 @@ async def remote_checkpoint(
             response,
         )
     replay_tokens = response.usage.output_tokens + 2
-    if mode == "responses_compact":
+    if used_mode == "responses_compact":
         retained = [
             {
                 "role": "user",
@@ -861,6 +894,7 @@ async def remote_checkpoint(
                 ),
             },
         ],
+        used_mode,
     )
 
 
@@ -888,6 +922,7 @@ async def fit_history(
     cyber_fallback_action="pause",
     cyber_prompt_prefix=None,
     active_cyber=False,
+    compaction_slot_options=None,
 ):
     limit = provider.provider_config.get("max_context_tokens", 0) or 272000
     trigger = int(limit * HARD_RATIO)
@@ -995,7 +1030,7 @@ async def fit_history(
         estimated, used, source = measure(messages)
         save_budget()
 
-    responses = provider.provider_config.get("type") == "openai_responses"
+    responses = is_responses_provider(provider)
     flag_store = flags if flags is not None else job
 
     def disable_remote(reason):
@@ -1102,7 +1137,7 @@ async def fit_history(
                 and not developer_event(item, REMOTE_FACTS)
                 for item in original
             ):
-                fallback, compacted = await remote_checkpoint(
+                fallback, compacted, compacted_mode = await remote_checkpoint(
                     tasks,
                     job,
                     provider,
@@ -1120,6 +1155,7 @@ async def fit_history(
                     cyber_fallback_action=cyber_fallback_action,
                     cyber_prompt_prefix=cyber_prompt_prefix,
                     active_cyber=active_cyber,
+                    compaction_slot_options=compaction_slot_options,
                 )
                 if fallback is not None:
                     if fallback.startswith(("backup_", "cyber_")):
@@ -1142,7 +1178,7 @@ async def fit_history(
                         job,
                         "context_compacted",
                         entry=compacted[0]["compaction_entry"],
-                        mode=remote_compaction_mode,
+                        mode=compacted_mode,
                         before_tokens=previous_tokens,
                         used_tokens=used,
                         before_estimated_tokens=previous_estimated,
@@ -1376,9 +1412,7 @@ async def fit_history(
             )
 
         def build_summary_provider(slot_provider):
-            slot_responses = (
-                slot_provider.provider_config.get("type") == "openai_responses"
-            )
+            slot_responses = is_responses_provider(slot_provider)
             wrapped = request_provider(slot_provider)
             wrapped_extra = wrapped.provider_config.setdefault("custom_extra_body", {})
             low_compaction_effort(wrapped_extra, responses=slot_responses)

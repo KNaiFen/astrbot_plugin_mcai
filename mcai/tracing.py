@@ -193,7 +193,8 @@ class TraceStream:
                     self.status = (
                         "completed"
                         if all(
-                            reason in ("stop", "tool_calls", "function_call")
+                            reason
+                            in ("stop", "end_turn", "tool_calls", "function_call")
                             for reason in finish_reasons.values()
                         )
                         else "incomplete"
@@ -395,7 +396,7 @@ def trace_calls(provider, store, task, stage, *, count_for_task=True):
                     "incomplete"
                     if any(
                         choice.finish_reason
-                        not in ("stop", "tool_calls", "function_call")
+                        not in ("stop", "end_turn", "tool_calls", "function_call")
                         for choice in getattr(result, "choices", [])
                     )
                     else "completed"
@@ -410,15 +411,15 @@ def trace_calls(provider, store, task, stage, *, count_for_task=True):
 
 def traced_provider(provider, store, task, stage, *, count_for_task=True):
     """Observe the SDK create boundary on a private provider/client copy."""
+    from .agent_runtime import OPENAI_RESPONSES_TYPE, provider_protocol
+
     selected = copy.copy(provider)
     selected.provider_config = copy.deepcopy(provider.provider_config)
     wrap = trace_calls(provider, store, task, stage, count_for_task=count_for_task)
-    kind = selected.provider_config.get("type")
-    if kind in ("openai_responses", "openai_chat_completion") and hasattr(
-        provider, "client"
-    ):
+    kind = provider_protocol(provider)
+    if kind and hasattr(provider, "client"):
         client = provider.client.with_options(max_retries=0)
-        if kind == "openai_responses":
+        if kind == OPENAI_RESPONSES_TYPE:
             client.responses.create = wrap(client.responses.create, "responses")
             client.responses.compact = wrap(
                 client.responses.compact, "responses/compact"

@@ -11,6 +11,42 @@ applyTheme();
 await bridge.ready();
 bridge.onContext(applyTheme);
 const form = document.querySelector('#a-settings'), notice = document.querySelector('#notice');
+const modelTabs = [...document.querySelectorAll('.model-tabs [role="tab"]')];
+function selectModelTab(active) {
+  for (const tab of modelTabs) {
+    const selected = tab === active;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
+  }
+}
+function showModelProtocol(select) {
+  const notice = select.closest('[role="tabpanel"]').querySelector('[data-model-protocol]');
+  const protocol = select.selectedOptions[0]?.dataset.protocol;
+  notice.textContent = protocol === 'openai_chat_completion'
+    ? '当前为 Chat Completions 兼容接口，Responses 专属能力不会生效（API 托管搜索、执行进度汇报、远程上下文压缩）。'
+    : protocol === 'openai_responses' ? '当前为 Responses 接口。'
+    : select.value ? '当前提供商不支持 OpenAI 兼容 Chat／Responses。' : '';
+  notice.hidden = !notice.textContent;
+}
+for (const [index, tab] of modelTabs.entries()) {
+  tab.onclick = () => selectModelTab(tab);
+  tab.onkeydown = event => {
+    const next = {
+      ArrowRight: (index + 1) % modelTabs.length,
+      ArrowLeft: (index + modelTabs.length - 1) % modelTabs.length,
+      Home: 0, End: modelTabs.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectModelTab(modelTabs[next]);
+    modelTabs[next].focus();
+  };
+}
+const slotProviderFields = ['provider_id', 'backup_provider_id', 'cyber_provider_id', 'cyber_backup_provider_id'];
+for (const name of slotProviderFields) {
+  form.elements[name].addEventListener('change', event => showModelProtocol(event.target));
+}
 const restartWindow = document.querySelector('#incident-restart-window');
 const incidentCapacity = document.querySelector('#incident-capacity');
 const incidentForm = document.querySelector('#incident-settings');
@@ -25,7 +61,7 @@ function markSection() {
 }
 markSection();
 window.addEventListener('hashchange', () => { markSection(); window.scrollTo(0, 0); });
-let host = null, hostLoaded = false, poll = null;
+let host = null, hostLoaded = false, poll = null, pollTarget = null;
 let catalog, readPriceBindings;
 function show(text, error = false) {
   const dialogError = document.querySelector('#management-dialog-error');
@@ -42,6 +78,11 @@ function values() {
   const result = {};
   for (const element of form.elements) {
     if (!element.name) continue;
+    const [block, field] = element.name.split('.');
+    if (field) {
+      (result[block] ??= {})[field] = element.type === 'checkbox' ? element.checked : element.value;
+      continue;
+    }
     result[element.name] = element.type === 'checkbox' ? element.checked : element.type === 'number' ? Number(element.value) : element.value;
     if (['admin_ids', 'group_ids', 'incident_routes', 'model_prices'].includes(element.name)) {
       const separator = ['admin_ids', 'group_ids'].includes(element.name) ? /[\s,，]+/ : /\r?\n/;
@@ -101,13 +142,25 @@ async function loadA() {
   for (const name of ['provider_id', 'review_provider_id', 'backup_provider_id', 'backup_review_provider_id', 'cyber_provider_id', 'cyber_backup_provider_id']) {
     const select = form.elements[name];
     select.replaceChildren(new Option(emptyLabels[name], ''));
-    for (const item of data.providers) select.add(new Option(`${item.name} · ${item.model} · ${item.type} (${item.id})`, item.id));
+    for (const item of data.providers) {
+      const option = new Option(`${item.name} · ${item.model} · ${item.type} (${item.id})`, item.id);
+      option.dataset.protocol = item.protocol;
+      select.add(option);
+    }
   }
   for (const [key, value] of Object.entries(data.config)) {
     const element = form.elements[key]; if (!element) continue;
     if (element.type === 'checkbox') element.checked = value;
     else element.value = Array.isArray(value) ? value.join('\n') : value;
   }
+  for (const element of form.elements) {
+    const [block, key] = element.name.split('.');
+    if (!key) continue;
+    const value = data.config[block][key];
+    if (element.type === 'checkbox') element.checked = value;
+    else element.value = value;
+  }
+  for (const name of slotProviderFields) showModelProtocol(form.elements[name]);
   form.elements.host_token.value = '';
   form.elements.host_token.placeholder = data.host_token_configured ? '已配置；留空保留' : '填写共享令牌';
   form.elements.curseforge_api_key.value = '';
@@ -122,6 +175,8 @@ async function saveA() {
   if (invalid) {
     location.hash = `#${invalid.closest('.settings-section').id}`;
     markSection();
+    const panel = invalid.closest('[role="tabpanel"][hidden]');
+    if (panel) selectModelTab(modelTabs.find(tab => tab.getAttribute('aria-controls') === panel.id));
     for (let parent = invalid.parentElement; parent; parent = parent.parentElement) {
       if (parent.tagName === 'DETAILS') parent.open = true;
     }
@@ -133,7 +188,7 @@ async function saveA() {
 form.addEventListener('submit', event => { event.preventDefault(); action(event.submitter, async () => {
   await saveA();
   show('A 配置已保存并生效。');
-  await loadModelUsage();
+  await Promise.all([loadModelUsage(), readTest({ silent: true })]);
 }); });
 document.querySelector('#connection-test').onclick = function () { action(this, async () => { const result = await api('POST', 'connection/test', values()); show(`连接成功，B 配置了 ${result.instances} 个服务端。`); }); };
 function field(container, label, value, key, placeholder = '') {
@@ -342,48 +397,65 @@ document.querySelector('#refresh-incident-usage').onclick = function () {
 };
 const names = { conversation: '普通对话', image: '图片识别', stream: '流式响应', function_call: '工具调用与续接', reasoning_effort: '排障思考强度', web_search: 'API 托管搜索', web_search_preview: '兼容托管搜索', alpha_search: '独立搜索', alpha_open: '独立搜索打开网页', alpha_find: '独立搜索页内查找', progress: '执行进度汇报', remote_compaction: '远程压缩（流式触发）', remote_compaction_compact: '远程压缩（独立接口）', review_json: '审核模型与 JSON' };
 const statuses = { testing: '测试中', passed: '验证通过', unsupported: '明确不支持', unobserved: '本次未观察到', failed: '请求失败' };
-const backupNames = { conversation: '备用普通对话', image: '备用图片识别', stream: '备用流式响应', function_call: '备用工具调用与续接', reasoning_effort: '备用排障思考强度', review_json: '备用审核模型与 JSON' };
-const cyberPrimaryNames = { conversation: 'Cyber 主普通对话', image: 'Cyber 主图片识别', stream: 'Cyber 主流式响应', function_call: 'Cyber 主工具调用与续接', reasoning_effort: 'Cyber 主思考强度', review_json: 'Cyber 主审核 JSON' };
-const cyberBackupNames = { conversation: 'Cyber 备普通对话', image: 'Cyber 备图片识别', stream: 'Cyber 备流式响应', function_call: 'Cyber 备工具调用与续接', reasoning_effort: 'Cyber 备思考强度', review_json: 'Cyber 备审核 JSON' };
 const staleMessages = {
   primary: '模型配置已变化，需要重新测试。',
   backup: '备用模型配置已变化，需要重新测试。',
   cyber_primary: 'Cyber 退避主模型配置已变化，需要重新测试。',
   cyber_backup: 'Cyber 退避备用模型配置已变化，需要重新测试。',
 };
-function renderCapabilities(container, result, stale, running, { target, labels, heading }) {
+function renderCapabilities(container, result, stale, running, target) {
   container.replaceChildren();
   const entries = Object.entries(result?.items ?? {});
-  if (heading && (stale || entries.length || result?.error)) container.append(node('h4', heading, 'group-title'));
   if (stale) { const p = document.createElement('p'); p.textContent = staleMessages[target] ?? staleMessages.primary; container.append(p); }
   for (const [name, item] of entries) {
     const row = document.createElement('details'); row.className = 'capability';
-    const summary = document.createElement('summary'); summary.textContent = `${labels[name] ?? name}：${statuses[item.status] ?? item.status}`;
+    const summary = document.createElement('summary'); summary.textContent = `${names[name] ?? name}：${statuses[item.status] ?? item.status}`;
     const detail = document.createElement('p'); detail.textContent = item.error || '本项由保存的模型配置发起。';
     const payload = target === 'primary' ? { only: name } : { target, only: name };
-    const retry = button('单项重测', () => action(retry, async () => { await api('POST', 'capabilities', payload); show(`正在重测${labels[name] ?? name}。`); startPolling(); }));
+    const retry = button('单项重测', () => action(retry, async () => { await api('POST', 'capabilities', payload); show(`正在重测${names[name] ?? name}。`); startPolling(target); }));
     retry.disabled = running;
     row.append(summary, detail, retry); container.append(row);
   }
 }
-async function readTest() {
+async function readTest({ silent = false } = {}) {
   const data = await api('GET', 'capabilities');
-  renderCapabilities(document.querySelector('#capabilities'), data.result, data.stale, data.running, { target: 'primary', labels: names });
-  renderCapabilities(document.querySelector('#backup-capabilities'), data.backup_result, data.backup_stale, data.running, { target: 'backup', labels: backupNames, heading: '备用模型能力测试' });
-  renderCapabilities(document.querySelector('#cyber-primary-capabilities'), data.cyber_primary_result, data.cyber_primary_stale, data.running, { target: 'cyber_primary', labels: cyberPrimaryNames, heading: 'Cyber 主模型能力测试' });
-  renderCapabilities(document.querySelector('#cyber-backup-capabilities'), data.cyber_backup_result, data.cyber_backup_stale, data.running, { target: 'cyber_backup', labels: cyberBackupNames, heading: 'Cyber 备用模型能力测试' });
-  if (data.result?.error) show(data.result.error, true);
-  else if (data.backup_result?.error) show(data.backup_result.error, true);
-  else if (data.cyber_primary_result?.error) show(data.cyber_primary_result.error, true);
-  else if (data.cyber_backup_result?.error) show(data.cyber_backup_result.error, true);
-  if (!data.running && poll) { clearInterval(poll); poll = null; if (data.result?.complete && Object.keys(data.result.applied ?? {}).length) await loadA(); }
+  const slots = [
+    { target: 'primary', result: data.result, stale: data.stale, id: 'capabilities' },
+    { target: 'backup', result: data.backup_result, stale: data.backup_stale, id: 'backup-capabilities' },
+    { target: 'cyber_primary', result: data.cyber_primary_result, stale: data.cyber_primary_stale, id: 'cyber-primary-capabilities' },
+    { target: 'cyber_backup', result: data.cyber_backup_result, stale: data.cyber_backup_stale, id: 'cyber-backup-capabilities' },
+  ];
+  for (const { target, result, stale, id } of slots) {
+    const tab = modelTabs.find(tab => tab.dataset.slot === target);
+    renderCapabilities(document.getElementById(id), result, stale, data.running, target);
+    const badge = tab.querySelector('.badge');
+    badge.textContent = data.running_target === target ? '测试中' : stale ? '需重测' : '';
+    badge.hidden = !badge.textContent;
+    document.getElementById(tab.dataset.test).disabled = data.running;
+    if (!silent && result?.error && (!pollTarget || pollTarget === target)) show(result.error, true);
+  }
+  if (!data.running && poll) {
+    clearInterval(poll); poll = null;
+    const result = slots.find(slot => slot.target === pollTarget)?.result;
+    pollTarget = null;
+    if (result?.complete && Object.keys(result.applied ?? {}).length) await loadA();
+  }
   return data;
 }
-function startPolling() { if (!poll) poll = setInterval(() => readTest().catch(error => { clearInterval(poll); poll = null; show(error.message, true); }), 1000); }
-document.querySelector('#test-model').onclick = function () { action(this, async () => { await saveA(); await api('POST', 'capabilities'); show('正在测试模型能力，结果将逐项显示。'); startPolling(); }); };
-document.querySelector('#test-backup-model').onclick = function () { action(this, async () => { await saveA(); await api('POST', 'capabilities', { target: 'backup' }); show('正在测试备用模型能力（不改动主模型开关），结果将逐项显示。'); startPolling(); }); };
-document.querySelector('#test-cyber-primary').onclick = function () { action(this, async () => { await saveA(); await api('POST', 'capabilities', { target: 'cyber_primary' }); show('正在测试 Cyber 退避主模型能力（不改动主模型开关），结果将逐项显示。'); startPolling(); }); };
-document.querySelector('#test-cyber-backup').onclick = function () { action(this, async () => { await saveA(); await api('POST', 'capabilities', { target: 'cyber_backup' }); show('正在测试 Cyber 退避备用模型能力（不改动主模型开关），结果将逐项显示。'); startPolling(); }); };
+function startPolling(target) {
+  pollTarget = target;
+  if (!poll) poll = setInterval(() => readTest().catch(error => { clearInterval(poll); poll = null; pollTarget = null; show(error.message, true); }), 1000);
+}
+for (const tab of modelTabs) {
+  document.getElementById(tab.dataset.test).onclick = function () {
+    action(this, async () => {
+      await saveA();
+      await api('POST', 'capabilities', { target: tab.dataset.slot });
+      show('正在测试当前槽位的模型能力，结果将逐项显示。');
+      startPolling(tab.dataset.slot);
+    });
+  };
+}
 document.querySelector('#cancel-test').onclick = function () { action(this, async () => { await api('POST', 'capabilities/cancel'); await readTest(); show('能力测试已取消。'); }); };
 const ruleLabels = { latest: '已是最新', unmodified: '有新模板（用户未修改）', modified: '有新模板（用户已修改）', unknown: '基线未知' };
 const adoptRuleDialog = document.querySelector('#adopt-rule-dialog');
@@ -776,5 +848,5 @@ const diagnostics = setupDiagnostics(storageStates);
 management.open(location.hash || '#servers');
 window.addEventListener('hashchange', () => management.open(location.hash || '#servers'));
 const initial = await Promise.allSettled([loadA(), readTest(), loadRules(), loadDiagnostics(), loadModelUsage()]);
-if (initial[1].status === 'fulfilled' && initial[1].value.running) startPolling();
+if (initial[1].status === 'fulfilled' && initial[1].value.running) startPolling(initial[1].value.running_target);
 for (const result of initial) if (result.status === 'rejected') show(result.reason.message, true);
