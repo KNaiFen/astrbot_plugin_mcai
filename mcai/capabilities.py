@@ -116,7 +116,7 @@ def _make_check(result, progress, providers, *, only=None):
                 and not retryable(exc)
                 and bool(
                     re.search(
-                        r"unsupported|not supported|unknown (?:parameter|tool)|unrecognized|not found|method not allowed",
+                        r"unsupported|not support(?:ed)?|unknown (?:parameter|tool)|unrecognized|not found|method not allowed",
                         str(exc),
                         re.I,
                     )

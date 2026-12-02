@@ -10,6 +10,7 @@ from openai import APIError
 from .agent_runtime import (
     SUMMARY_TIMEOUT,
     TASK_POLICY,
+    WEB_SEARCH_REJECTION,
     collect_stream,
     compact_responses,
     compaction_rejected,
@@ -666,7 +667,7 @@ async def remote_checkpoint(
                 current_tools = parameters.get("tools", [])
                 without_search = hosted_tools(current_tools, None)
                 if len(without_search) < len(current_tools) and request_option_rejected(
-                    exc, r"web_search(?:_preview)?|search tool", invalid=True
+                    exc, WEB_SEARCH_REJECTION, invalid=True
                 ):
                     tasks.log(
                         job,

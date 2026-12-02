@@ -1,4 +1,14 @@
-# 0.22.4 发布说明
+# 0.22.5 发布说明
+
+0.22.5 继续使用 `mcai-9`。本次运行时功能变更仅涉及 A 端（AstrBot 插件），若 B 端、托管窗口与 Probe 0.6.0 已升级至 0.22.3 或 0.22.4，只需更新 A 端插件即可，无需重启 B 端、托管窗口或替换 Probe JAR；从 0.22.2 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同。下载及校验见 [GitHub Release v0.22.5](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.5)。
+
+| 模块 | 主要更新与修复（`6d623a2`） |
+|---|---|
+| Responses 托管搜索自动剥离与回放降级 | 统一兼容 `web_search` 与带空格 `web search` 拒绝文案；面对拒绝 `external_web_access` 参数或 `web_search_call` 多轮回放项、但只返回泛化 `does not support web search` 报错的第三方 Responses 中转站（如代理托管联网搜索的 `deepseek-flash` 等网关），`search_compatible_call` 自动按阶梯先剥离回放项／再剥离缓存或实时参数并用裸 `{"type": "web_search"}` 重试，且仅在重试成功后持久化对应槽位降级标记，真正不支持搜索的模型仍准确关闭搜索且不污染标记 |
+| 能力测试 `not support` 分类与自动配置修正 | 放宽能力测试不支持判定正则（兼容 `does not support ...` 与 `not supported`），使不支持项（如 `web_search_preview`、`alpha_search` 等）正确归类为「明确不支持」并随全量测试自动关闭开关，不再误显示为红色失败 |
+| 思考强度 `max` 前后端支持 | 设置页思考强度候选项列表新增 `max`；后端 `cap_reasoning_effort()` 纳入 `max` 等级，使配置 `max` 后经验归档仍正确降至 `low`、`/mcaiask` 只读问答仍正确封顶至 `high`；同步更新[配置说明](configuration.md)与[集成设计](../design/integrations.md) |
+
+## 0.22.4 发布说明
 
 0.22.4 继续使用 `mcai-9`。本次运行时功能变更仅涉及 A 端（AstrBot 插件），若 B 端、托管窗口与 Probe 0.6.0 已升级至 0.22.3，只需更新 A 端插件即可，无需重启 B 端、托管窗口或替换 Probe JAR；从 0.22.2 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同。下载及校验见 [GitHub Release v0.22.4](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.4)。
 

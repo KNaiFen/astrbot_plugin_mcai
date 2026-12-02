@@ -59,6 +59,7 @@ STREAM_IDLE_TIMEOUT = 300
 RESPONSES_REASONING_INCLUDE = "reasoning.encrypted_content"
 REMOTE_COMPACTION_MODES = ("compaction_trigger", "responses_compact")
 WEB_SEARCH_MODES = ("cached", "live")
+WEB_SEARCH_REJECTION = r"web[_ ]search(?:_preview)?|search tool"
 WEB_SEARCH_PAUSED = (
     "本阶段的托管联网搜索已暂停。请用本地工具、mc_workspace javap、"
     "mc_query 或 mc_web 读取已知网页继续推进；收到新管理员反馈后恢复。"
@@ -263,7 +264,7 @@ def effort_provider(provider, effort):
 
 def cap_reasoning_effort(effort, maximum):
     """Cap recognized OpenAI effort levels without changing provider-specific values."""
-    levels = ("none", "minimal", "low", "medium", "high", "xhigh")
+    levels = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
     if (
         effort in levels
         and maximum in levels
@@ -1986,51 +1987,96 @@ def hosted_tools(tools, tool_type, mode="cached"):
     return result
 
 
+def _web_search_option_rejected(error):
+    return request_option_rejected(
+        error, WEB_SEARCH_REJECTION, invalid=True
+    ) and not re.search(
+        r"\b(?:unsupported|unknown|unrecognized)\s+tool\s+type\b",
+        " ".join(api_error_text(item) for item in error_chain(error)),
+        re.I,
+    )
+
+
 async def search_compatible_call(call, parameters, *, tasks=None, job=None, flags=None):
     flag_store = flags if flags is not None else job
+    current = dict(parameters)
+    dropped_mode_error = None
+    dropped_replay_error = None
     while True:
         try:
-            return await call(**parameters)
+            response = await call(**current)
         except Exception as exc:
-            tools = parameters.get("tools", [])
-            items = parameters["input"]
-            if any(
-                "external_web_access" in tool for tool in tools
-            ) and request_option_rejected(exc, "external_web_access"):
-                parameters["tools"] = [
-                    {
-                        key: value
-                        for key, value in tool.items()
-                        if key != "external_web_access"
-                    }
-                    for tool in tools
-                ]
-                if job is not None and flag_store is not None:
-                    flag_store["web_search_mode_unsupported"] = True
-                    tasks.log(job, "web_search_mode_fallback", error=str(exc))
-                    tasks.save(job)
-            elif (
+            tools = current.get("tools") or []
+            items = current["input"]
+            has_mode = any(
+                isinstance(tool, dict) and "external_web_access" in tool
+                for tool in tools
+            )
+            has_replay = (
                 job is not None
                 and isinstance(items, list)
                 and any(
                     isinstance(item, dict) and item.get("type") == "web_search_call"
                     for item in items
                 )
-                and request_option_rejected(exc, "web_search_call", invalid=True)
+            )
+            drop_mode = False
+            drop_replay = False
+            if has_mode and request_option_rejected(
+                exc, "external_web_access", invalid=True
             ):
-                parameters["input"] = [
+                drop_mode = True
+            elif has_replay and request_option_rejected(
+                exc, "web_search_call", invalid=True
+            ):
+                drop_replay = True
+            elif _web_search_option_rejected(exc):
+                if has_replay:
+                    drop_replay = True
+                elif has_mode:
+                    drop_mode = True
+            if drop_mode:
+                current["tools"] = [
+                    {
+                        key: value
+                        for key, value in tool.items()
+                        if key != "external_web_access"
+                    }
+                    if isinstance(tool, dict)
+                    else tool
+                    for tool in tools
+                ]
+                dropped_mode_error = exc
+            elif drop_replay:
+                current["input"] = [
                     item
                     for item in items
                     if not (
                         isinstance(item, dict) and item.get("type") == "web_search_call"
                     )
                 ]
-                if flag_store is not None:
-                    flag_store["web_search_replay_disabled"] = True
-                tasks.log(job, "web_search_replay_unavailable", error=str(exc))
-                tasks.save(job)
+                dropped_replay_error = exc
             else:
                 raise
+        else:
+            if job is not None and (
+                dropped_mode_error is not None or dropped_replay_error is not None
+            ):
+                if dropped_mode_error is not None and flag_store is not None:
+                    flag_store["web_search_mode_unsupported"] = True
+                    tasks.log(
+                        job, "web_search_mode_fallback", error=str(dropped_mode_error)
+                    )
+                if dropped_replay_error is not None:
+                    if flag_store is not None:
+                        flag_store["web_search_replay_disabled"] = True
+                    tasks.log(
+                        job,
+                        "web_search_replay_unavailable",
+                        error=str(dropped_replay_error),
+                    )
+                tasks.save(job)
+            return response
 
 
 def web_search_cycle(job):
@@ -2128,7 +2174,7 @@ def search_provider(
             )
         except Exception as exc:
             if not active or not request_option_rejected(
-                exc, r"web_search(?:_preview)?|search tool", invalid=True
+                exc, WEB_SEARCH_REJECTION, invalid=True
             ):
                 raise
             disabled = True
