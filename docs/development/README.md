@@ -40,7 +40,7 @@ py -3.12 -m venv .venv
 
 辅助程序构建脚本读取 `HTTPS_PROXY` 或 Git 的 `http.proxy`，也可显式传 `--proxy`；`--java-home` 指定 JDK 目录。工作区工具默认预置到被忽略的 `mcai/vendor/workspace/`，可用 `--target` 指定离线缓存目录。上游源码和外部依赖下载走代理，参考项目放 `.upstream/`，不要提交上游副本。
 
-完整Agent集成需要AstrBot **v4.29.4** 源码和依赖。`.upstream/AstrBot`可能是其他版本，先核对；既有测试环境示例为 `runtime/astrbot-4.29.4`，参见[测试命令](testing.md#运行)。
+完整Agent集成需要AstrBot **v4.30.0** 源码和依赖。`.upstream/AstrBot`可能是其他版本，先核对；既有测试环境示例为 `runtime/astrbot-4.30.0`，参见[测试命令](testing.md#运行)。
 
 ## 代码入口
 

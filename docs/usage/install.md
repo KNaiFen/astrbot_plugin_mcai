@@ -23,7 +23,7 @@ A 与 B 当前使用 `mcai-9` 协议（Probe 协议 1）；B 使用 `mcai_window
 
 | 位置 | 需要准备的环境 | 如何确认 |
 |---|---|---|
-| A | Windows 本机运行的 AstrBot，**最低 v4.29.4**；Python **3.12+** | 在 AstrBot 管理界面或启动日志查看版本；插件依赖安装到 AstrBot 自己使用的 Python 环境 |
+| A | Windows 本机运行的 AstrBot，**最低 v4.30.0**；Python **3.12+** | 在 AstrBot 管理界面或启动日志查看版本；插件依赖安装到 AstrBot 自己使用的 Python 环境 |
 | A | 已连接 QQ 的消息适配器，支持引用消息和主动发消息 | 先确认 Bot 能收到群消息并能在该群回复；创建任务需能取得被引用消息文字 |
 | A | 支持 OpenAI 兼容 Chat／Responses 的排障模型与审核模型 API，排障模型须支持工具调用 | 在 AstrBot 模型页配置，之后用插件设置页测试；两者可使用同一提供商，审核独立请求 |
 | A | PowerShell **7.3+ 的 7.x** | 插件启动时检查 A 本机 PowerShell；需能自动找到，或在 A 配置填写完整路径 |
@@ -33,7 +33,7 @@ A 与 B 当前使用 `mcai-9` 协议（Probe 协议 1）；B 使用 `mcai_window
 | B | 存档辅助工具使用的 Java **21+** 运行环境 | 执行所选 `java.exe -version`；安装发行包只需运行 JAR，无需自行编译 |
 | 各 MC 服务端 | 原来能够正常启动的 **Minecraft Java 版服务端**、对应 Java 和 `start.bat` | Java 版本按该 MC／整合包要求，先人工启动并确认玩家可以进入 |
 
-AstrBot 的安装版本声明为 `>=4.29.4`，不设最高版本（当前集成验证基线为 v4.29.4；使用更新版时先完成连接与模型能力测试）。
+AstrBot 的安装版本声明为 `>=4.30.0`，不设最高版本（当前集成验证基线为 v4.30.0；使用更新版时先完成连接与模型能力测试）。
 
 A、B 可以共用一台 Windows 电脑，也可以分开部署。B 的托管窗口依赖 Windows ConPTY，Linux、WSL 或 Linux Docker 容器不能运行该托管流程。A 的基础排障不需要 B 的 PowerShell、存档 Java 或服务端环境；B 不需要安装 AstrBot。
 

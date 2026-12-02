@@ -1,4 +1,14 @@
-# 0.22.6 发布说明
+# 0.22.7 发布说明
+
+0.22.7 继续使用 `mcai-9`，并将 A 端最低支持的 AstrBot 版本升级为 **v4.30.0**（不再兼容 v4.29.x）。本次运行时变更仅涉及 A 端（AstrBot 插件），若 B 端、托管窗口与 Probe 0.6.0 已升级至 0.22.3–0.22.6，请先将 AstrBot 更新至 v4.30.0+ 再更新 A 端插件，无需重启 B 端、托管窗口或替换 Probe JAR；从 0.22.2 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同。下载及校验见 [GitHub Release v0.22.7](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.7)。
+
+| 模块 | 主要更新与修复（`38e08bb`） |
+|---|---|
+| AstrBot v4.30.0 运行时与事件协议适配 | 适配 AstrBot v4.30.0 模块重构与 Runner 强类型事件：将 `AgentContextWrapper`、`AstrAgentContext`、`FunctionToolExecutor` 导入路径迁移至 `astrbot.core.astr_agent_runtime.*`，将已移除的 `dump_messages_with_checkpoints` 替换为 `dump_messages`，主排障与 `/mcaiask` 只读问答改为监听 `tool.started` 并读取 `call_id`；插件 `metadata.yaml` 声明最低要求 `astrbot_version: ">=4.30.0"`，修复更新 AstrBot v4.30.0 后插件启动报 `No module named 'astrbot.core.astr_agent_tool_exec'` 的问题 |
+| Responses API 历史回放与工具调用保真 | 适配 AstrBot v4.30.0 `ProviderOpenAIResponses._convert_chat_messages_to_response_input` 新增的 `_sanitize_assistant_messages` 校验，在 `responses_input_provider` 逐条转换私有副本中屏蔽重复裁剪（全量对话仍由 MCAI `normalize_history_pairs` 统一修复配对），避免多轮工具调用、交错推理与远程压缩回放时被误删 `function_call`／`function_call_output` |
+| 集成测试基线、CI 与文档同步 | 集成验证基线、CI 校验脚本、固定环境清单（598 个 AstrBot v4.30.0 Python 源码文件，锁文件 `pywin32==312` 已满足上游新增 Windows 依赖）及[安装部署](install.md)、[运行维护](operations.md)与设计／开发文档统一升级至 AstrBot v4.30.0 |
+
+## 0.22.6 发布说明
 
 0.22.6 继续使用 `mcai-9`。本次运行时功能变更仅涉及 A 端（AstrBot 插件），若 B 端、托管窗口与 Probe 0.6.0 已升级至 0.22.3–0.22.5，只需更新 A 端插件即可，无需重启 B 端、托管窗口或替换 Probe JAR；从 0.22.2 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同。下载及校验见 [GitHub Release v0.22.6](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.6)。
 

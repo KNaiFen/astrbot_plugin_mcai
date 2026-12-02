@@ -24,7 +24,7 @@ A设置的保存、生效与任务启动共用任务调度锁。保存期间新�
 
 Web 管理视图的 GET 查询参数走桥接第二个参数；所有浏览器修改走 POST，涉及 B 时由 A 转发。运行数据和 Probe 实时采样按实例按需加载。A 代理环境只提供脱敏概况；实例热重载保留当前操作快照。告警状态及历史筛选见[故障留证](storage-and-recovery.md#故障留证)。单项模型重测只更新该项，`alpha_open` 和 `alpha_find` 先建立搜索会话。
 
-`views/settings` 通过 AstrBot v4.29.4 原生 bridge 的 apiGet/apiPost 调用插件注册接口，复用 Dashboard 管理员登录。A 的配置继续以 AstrBotConfig 保存，B 的配置经现有 HostClient 写入。主审模型分别覆盖请求配置，不改共享提供商。
+`views/settings` 通过 AstrBot v4.30.0 原生 bridge 的 apiGet/apiPost 调用插件注册接口，复用 Dashboard 管理员登录。A 的配置继续以 AstrBotConfig 保存，B 的配置经现有 HostClient 写入。主审模型分别覆盖请求配置，不改共享提供商。
 
 能力测试使用无生产工具的独立对话。四个排障槽位各测 14 项能力，结果独立持久化，按提供商、模型、配置、思考强度与对应槽位的 `web_search_mode` 判断过期。全量测试仅回写当前槽位，单项重测只更新结果。确认通过才自动启用搜索或压缩，明确不支持时关闭；未观察到与临时失败保留现有设置。进度转发只会在明确不支持时关闭。
 

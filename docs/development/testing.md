@@ -2,13 +2,13 @@
 
 [开发索引](README.md)
 
-测试同时检查工具返回值、磁盘文件、备份内容、进程状态和持久化记录。普通 B 测试使用内存控制台和进程内执行；真实主机用例通过 BAT／ConPTY 启动可交互进程。存档测试使用固定来源的真实片段和生成样本；Agent 集成运行 AstrBot v4.29.4 的真实 runner，模型回复由测试控制。A/B 接口测试统一经 HTTPS。
+测试同时检查工具返回值、磁盘文件、备份内容、进程状态和持久化记录。普通 B 测试使用内存控制台和进程内执行；真实主机用例通过 BAT／ConPTY 启动可交互进程。存档测试使用固定来源的真实片段和生成样本；Agent 集成运行 AstrBot v4.30.0 的真实 runner，模型回复由测试控制。A/B 接口测试统一经 HTTPS。
 
 当前版本的发行检查与真实场景记录在完整源码的 `docs/development/records/`。故障留证和卡顿复验使用真实模型、本地 OneBot、Fabric 与 ATM10 隔离服；区块录制的进世界证据同时核对协议客户端位置和服务端加入日志。安装复验和受控回归分别记账，不代表真实 QQ 或所有整合包均已联调。
 
 ## 运行
 
-测试环境为 Windows、Python 3.12、PowerShell 7.3+、PATH 中可用的 JDK 21，静态检查还需 Node.js。集成基线固定为 AstrBot v4.29.4；不拿上游当前分支替代，其他版本的兼容验证单独记录。首次准备环境或依赖变化时，在源码目录执行：
+测试环境为 Windows、Python 3.12、PowerShell 7.3+、PATH 中可用的 JDK 21，静态检查还需 Node.js。集成基线固定为 AstrBot v4.30.0；不拿上游当前分支替代，其他版本的兼容验证单独记录。首次准备环境或依赖变化时，在源码目录执行：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e '.[test]'
@@ -16,7 +16,7 @@
 .\.venv\Scripts\python.exe scripts/setup_workspace_tools.py
 ```
 
-统一入口是 `scripts/verify.py`。它可自动识别仓库内的 `runtime/astrbot-4.29.4` 和 `runtime/astrbot-test`；也可传 `--astrbot-source` 和 `--astrbot-root` 指定目录：
+统一入口是 `scripts/verify.py`。它可自动识别仓库内的 `runtime/astrbot-4.30.0` 和 `runtime/astrbot-test`；也可传 `--astrbot-source` 和 `--astrbot-root` 指定目录：
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/verify.py --mode static
@@ -35,7 +35,7 @@ Windows CI（`.github/workflows/ci.yml`）将静态检查和核心／兼容矩�
 
 ```powershell
 $env:ASTRBOT_ROOT = "$PWD/runtime/astrbot-test"
-$env:PYTHONPATH = "$PWD/runtime/astrbot-4.29.4"
+$env:PYTHONPATH = "$PWD/runtime/astrbot-4.30.0"
 .\.venv\Scripts\python.exe -m pytest -q --require-astrbot --durations=15 --junitxml=runtime/pytest.xml
 ```
 
@@ -56,7 +56,7 @@ $env:PYTHONPATH = "$PWD/runtime/astrbot-4.29.4"
 
 两个专项文件刻意不使用 `test_` 前缀，默认不收集；它们保留有用的格式和适配器差异，按受影响范围运行。
 
-`--require-astrbot`强制核对v4.29.4，并在出现任何跳过时返回失败。未提供AstrBot时可以执行不依赖runner的专项；含跳过的结果不能作为完整回归或发行通过的证据。需要分析覆盖率时，再给上述命令追加`--cov=mcai --cov-branch --cov-report=html:runtime/coverage-html`；覆盖率采集不作为每轮默认步骤。
+`--require-astrbot`强制核对v4.30.0，并在出现任何跳过时返回失败。未提供AstrBot时可以执行不依赖runner的专项；含跳过的结果不能作为完整回归或发行通过的证据。需要分析覆盖率时，再给上述命令追加`--cov=mcai --cov-branch --cov-report=html:runtime/coverage-html`；覆盖率采集不作为每轮默认步骤。
 
 调整测试服权限时回归 A/B 绑定快照与热重载、测试服直通与独立审核分流、Java 停止后的控制台拦截，以及副本磁盘/内存预检。继续核对正式服的原批准、自动停服和文件备份，不能用测试服分支代替正式服断言。
 

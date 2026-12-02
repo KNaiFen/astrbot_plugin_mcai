@@ -13,10 +13,13 @@ from types import SimpleNamespace
 
 import aiohttp
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import Message, dump_messages_with_checkpoints
+from astrbot.core.agent.message import Message, dump_messages
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
-from astrbot.core.astr_agent_context import AgentContextWrapper, AstrAgentContext
-from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
+from astrbot.core.astr_agent_runtime.context import (
+    AgentContextWrapper,
+    AstrAgentContext,
+)
+from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
 from astrbot.core.provider.entities import ProviderRequest
 from jsonschema import ValidationError, validate
 
@@ -1180,9 +1183,9 @@ async def run_question(
         try:
             async with aclosing(runner.step()) as step:
                 async for update in step:
-                    if update.type == "tool_call":
+                    if update.type == "tool.started":
                         # AstrBot emits the ID immediately before dispatching each call.
-                        tool_ids.append(update.data["chain"].chain[0].data["id"])
+                        tool_ids.append(update.call_id)
         except Exception:
             if cyber_blocked_message:
                 return cyber_blocked_message
@@ -1199,7 +1202,7 @@ async def run_question(
             ):
                 await reset_runner(
                     ProviderRequest(
-                        contexts=dump_messages_with_checkpoints(wrapper.messages),
+                        contexts=dump_messages(wrapper.messages),
                         func_tool=tools,
                     )
                 )

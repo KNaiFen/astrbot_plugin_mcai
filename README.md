@@ -28,7 +28,7 @@ MCAI 由三部分组成，可以装在同一台 Windows 电脑上，也可以分
 
 ## 下载与环境要求
 
-当前版本为 **0.22.6**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.22.6 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.6)及[更新日志](docs/usage/releases.md)。
+当前版本为 **0.22.7**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.22.7 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.7)及[更新日志](docs/usage/releases.md)。
 
 - **A 插件包**：`astrbot_plugin_mcai.zip`（也可以直接在 AstrBot 插件页填仓库地址安装）
 - **B 主机包**：`mcai_windows_host-<版本>.zip`（里面自带可选的服内诊断探针 Probe 0.6.0）
@@ -36,7 +36,7 @@ MCAI 由三部分组成，可以装在同一台 Windows 电脑上，也可以分
 **你需要提前准备（仅支持 Windows 10 1809+ / Windows 11）：**
 
 - **Python 3.12+** 与 **PowerShell 7.3+**（注意是新版的 PowerShell 7，不是系统自带的蓝框 PowerShell 5.1）
-- **机器人电脑（A）**：已装好 **AstrBot v4.29.4+** 并连上 QQ 群，配好 OpenAI 兼容的模型 API
+- **机器人电脑（A）**：已装好 **AstrBot v4.30.0+** 并连上 QQ 群，配好 OpenAI 兼容的模型 API
 - **开服电脑（B）**：装一个 **Java 21+** 给存档工具使用（你原本 MC 用的 Java 8 / 17 照旧保留在 `start.bat` 里，两套 Java 互不影响）
 
 > 已有旧版本想升级？先看[升级步骤](docs/usage/operations.md#升级步骤)，升级不会覆盖你原来的配置和自定义规则。

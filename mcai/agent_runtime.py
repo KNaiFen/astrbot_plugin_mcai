@@ -170,7 +170,7 @@ def request_provider(provider):
         async def propagate(self, error, *args, **kwargs):
             raise error
 
-        # v4.29.4 otherwise rotates keys or removes context/tools inside text_chat.
+        # v4.30.0 otherwise rotates keys or removes context/tools inside text_chat.
         # Keep one transport attempt and preserve the complete review material.
         selected._handle_api_error = MethodType(propagate, selected)
     parser_name = {
@@ -1641,6 +1641,16 @@ def responses_input_provider(
     flag_store = flags if flags is not None else job
 
     def convert_messages(self, messages):
+        raw = copy.copy(self)
+        if hasattr(raw, "_sanitize_assistant_messages"):
+            # MCAI normalizes full-conversation tool pairs before calling the provider;
+            # per-message conversion must not let upstream treat each message as unpaired.
+            raw._sanitize_assistant_messages = lambda _payloads: None
+        convert_one = (
+            MethodType(convert.__func__, raw)
+            if hasattr(convert, "__func__")
+            else convert
+        )
         result = []
         for message in messages:
             if "compaction_items" in message:
@@ -1662,7 +1672,7 @@ def responses_input_provider(
                         for part in message["content"]
                     ],
                 }
-            items = convert([source])
+            items = convert_one([source])
             history = message.get("response_messages") or []
             if cross_provider:
                 history = [item for item in history if item.get("type") != "reasoning"]

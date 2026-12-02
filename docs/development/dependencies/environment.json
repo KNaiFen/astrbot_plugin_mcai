@@ -1,7 +1,7 @@
 {
   "python": "3.12.14 (main, Sep  1 2026, 14:17:39) [MSC v.1944 64 bit (AMD64)]",
   "platform": "Windows-10-10.0.19045-SP0",
-  "astrbot": "4.29.4",
+  "astrbot": "4.30.0",
   "packages": [
     {
       "name": "aiocqhttp",
@@ -1807,9 +1807,9 @@
     }
   ],
   "astrbot_source": {
-    "url": "https://codeload.github.com/AstrBotDevs/AstrBot/zip/refs/tags/v4.29.4",
-    "sha256": "202b2478c6230ab542f110a831de663c718419e4f4fd6dc142ac737db8b89e35",
-    "verified_python_files": 523,
+    "url": "https://codeload.github.com/AstrBotDevs/AstrBot/zip/refs/tags/v4.30.0",
+    "sha256": "5b35e00d57133b4da2a96a5cc0614dbd266f5ccdf0a0d860b0e062d5a63b592e",
+    "verified_python_files": 598,
     "comparison": "CRLF normalized to LF"
   }
 }
