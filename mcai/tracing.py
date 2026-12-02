@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 import time
 import uuid
@@ -774,6 +775,7 @@ def export_diagnostics(
     task_ids=None,
     scope="all",
     include_raw_api: bool = False,
+    filename_label=None,
 ):
     end = time.time() if end is None else end
     if not math.isfinite(start) or not math.isfinite(end) or start > end:
@@ -788,9 +790,17 @@ def export_diagnostics(
     requested = set(task_ids or [])
     output = store.directory / "exports"
     output.mkdir(exist_ok=True)
+    label = ""
+    if filename_label:
+        label = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f]', "", filename_label)
+        label = re.sub(r"\s+", "-", label)[:24].strip(". -")
+        if re.fullmatch(
+            r"CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]", label.partition(".")[0], re.I
+        ):
+            label = "task-" + label[:19].rstrip(". -")
     path = (
         output
-        / f"mcai-diagnostics-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}.zip"
+        / f"mcai-diagnostics-{label + '-' if label else ''}{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}.zip"
     )
     with (
         closing(Store(store.directory, read_only=True)) as reader,
@@ -863,4 +873,52 @@ def export_diagnostics(
         "entries": entries,
         "tasks": len(selected),
         **({"reordered_files": reordered} if reordered else {}),
+    }
+
+
+def diagnostic_name(store, key):
+    task = store.get("task", key)
+    if task is not None:
+        return task.get("name") or key
+    ask = store.get("ask", key)
+    if ask is None:
+        raise ValueError("所选任务或问答不存在")
+    return ask.get("name") or f"ask-{key.removeprefix('ask-')[:8]}"
+
+
+def export_diagnostics_separate(
+    store, *, task_ids, start=0, end=None, include_raw_api=False
+):
+    if (
+        not isinstance(task_ids, list)
+        or not task_ids
+        or any(not isinstance(key, str) or not key.strip() for key in task_ids)
+    ):
+        raise ValueError("任务编号须为非空字符串列表")
+    with closing(Store(store.directory, read_only=True)) as reader:
+        items = [(key, diagnostic_name(reader, key)) for key in dict.fromkeys(task_ids)]
+    end = time.time() if end is None else end
+    files = [
+        {
+            "task_id": key,
+            "name": name,
+            **export_diagnostics(
+                store,
+                start=start,
+                end=end,
+                task_ids=[key],
+                scope="all",
+                include_raw_api=include_raw_api,
+                filename_label=name,
+            ),
+        }
+        for key, name in items
+    ]
+    reordered = {name for item in files for name in item.get("reordered_files", ())}
+    return {
+        "multiple": True,
+        "files": files,
+        "entries": sum(item["entries"] for item in files),
+        "tasks": len(files),
+        **({"reordered_files": sorted(reordered)} if reordered else {}),
     }

@@ -43,6 +43,8 @@ from .mcai.workspace import Workspace
 
 COMMANDS = {
     "mcainew",
+    "mcairun",
+    "mcaicmd",
     "mcaisay",
     "mcaisaymode",
     "mcaiapply",
@@ -78,6 +80,9 @@ HELP_TEXT = (
     "• 创建任务（管理员）：\n"
     "  “/mcainew 任务名 问题描述” （例： “/mcainew 主城卡顿 cti服昨天更新后一直掉TPS” ）\n"
     "  也可回复/引用玩家消息后发送 “/mcainew 任务名 [补充说明]” ；任务名后的整段文字均作为内容，支持空格和换行，也可以直接附上或引用群文件和图片。\n"
+    "• 轻度运维（管理员）：\n"
+    "  “/mcairun 需求描述” （自动分配 r1、r2 等短名，无需起名，完成后自动收尾且不归档）\n"
+    "  同样支持回复/引用消息后发送 “/mcairun [补充说明]” ，或直接附带群文件和图片。\n"
     "• 补充线索／继续排查（群成员）：\n"
     "  “/mcaisay 任务名 内容” （例： “/mcaisay 主城卡顿 坐标 120 65 -300 附近复现” ）\n"
     "  支持空格、换行及附带或引用群文件和图片；任务卡住、需要补条件或继续下达方向时都可用它推进。\n"
@@ -93,12 +98,13 @@ HELP_TEXT = (
     "• 管理定时计划（管理员）： “/mcaischedule pause|resume|delete 编号” （编号从 list 获取）\n"
     "\n"
     "【审批与任务控制（仅管理员）】\n"
-    "• 直接启停正式服：“/mcaiswitch 实例ID start|stop|restart|forcestop|forcerestart [confirm]” （强制动作先不带 confirm，按提示确认；实例 ID 用 “/mcaiserver” 查询）。\n"
-    "• 批准待执行方案： “/mcaiapply 任务名 短码” （例： “/mcaiapply 主城卡顿 9F2A7C” ）\n"
+    "• 直接启停服务端： “/mcaiswitch 实例ID start|stop|restart|forcestop|forcerestart [confirm]” （强制动作先不带 confirm，按提示确认；实例 ID 用 “/mcaiserver” 查询）。\n"
+    "• 直接发送控制台命令： “/mcaicmd 实例ID 命令” （单行 MC 命令，不经审核并同步返回本次新增输出；停服和重启请用 “/mcaiswitch” ）。\n"
+    "• 批准待执行方案： “/mcaiapply 任务名 短码” （例： “/mcaiapply 主城卡顿 9F2A7C” ）；本群短码唯一时可直接用 “/mcaiapply 短码” 。\n"
     "• 暂停任务进度： “/mcaipause 任务名” （保留服务端占用与进度）\n"
     "• 续接暂停任务： “/mcairesume 任务名” （会一并读取暂停期间保存的补充）\n"
     "• 中止任务： “/mcaistop 任务名” （停止排查并释放服务端，不归档经验）\n"
-    "• 验收完成： “/mcaidone 任务名” （确认已解决或确认结束并后台归档经验）\n"
+    "• 结束任务： “/mcaidone 任务名 [归档|不归档]” （暂停或有未完成多轮方案时默认仅收尾，否则默认验收并归档；也支持 --archive／--no-archive／手动）。\n"
     "\n"
     "【帮助】\n"
     "• 查看本帮助： “/mcaihelp”"
@@ -899,7 +905,8 @@ class MCAI(Star):
         # A live install with no configured providers still needs its outbox
         # and must report configuration errors when a command arrives.
         await self.tasks.start()
-        text = event.get_message_str().strip()
+        raw_text = event.get_message_str()
+        text = raw_text.strip()
         if not text:
             return
         command, *arguments = text.split(maxsplit=1)
@@ -1030,6 +1037,33 @@ class MCAI(Star):
                 for part in (text,) if onebot else message_parts(text):
                     yield reply(part)
                 return
+            if command == "mcaicmd":
+                parts = raw_text.split(maxsplit=2)
+                if len(parts) != 3:
+                    raise ValueError(
+                        "用法：“/mcaicmd 实例ID 命令”，例： “/mcaicmd cti whitelist add Steve” 。请用 “/mcaiserver” 查询实例 ID。"
+                    )
+                if "\n" in raw_text or "\r" in raw_text:
+                    raise ValueError("控制台命令必须为单行文本，未发送命令。")
+                _, name, console_command = parts
+                result = await self.tasks.run_console_command(
+                    name, console_command, f"qq:{sender}"
+                )
+                text = f"已发送到 {name}：{result['sent']}\n"
+                if result["lines"]:
+                    text += (
+                        f"以下为发送后 {result['elapsed']:.1f} 秒内控制台新增输出（可能混入同期服内日志）：\n"
+                        + "\n".join(result["lines"])
+                    )
+                    if truncated := result["truncated_lines"]:
+                        text += f"\n… 还有 {truncated} 行未显示，可在设置页或任务中查看完整控制台。"
+                else:
+                    text += f"等待 {result['elapsed']:.1f} 秒内控制台无新增输出（部分命令静默生效或执行较慢）。"
+                if result["gap"]:
+                    text += "\n控制台输出过快，部分早期行已淘汰。"
+                for part in (text,) if onebot else message_parts(text):
+                    yield reply(part)
+                return
             if command == "mcaiswitch":
                 parts = tail.split()
                 if (
@@ -1131,13 +1165,16 @@ class MCAI(Star):
                 return
             name, *arguments = tail.split(maxsplit=1) or [""]
             content = arguments[0] if arguments else ""
+            fast = command == "mcairun"
             attachments = (
                 list(message_attachments(event, self.context, admin_ids, is_admin))
-                if command in ("mcainew", "mcaisay") and name
+                if fast or command in ("mcainew", "mcaisay") and name
                 else []
             )
-            if command == "mcainew":
-                if not name:
+            if fast or command == "mcainew":
+                if fast:
+                    name, content = None, tail.strip()
+                elif not name:
                     raise ValueError(
                         "用法：“/mcainew 任务名 问题描述”，例： “/mcainew 主城卡顿 cti服昨天更新后掉TPS” ；也可先回复/引用玩家消息后发 “/mcainew 任务名 [补充说明]” 。"
                     )
@@ -1170,13 +1207,18 @@ class MCAI(Star):
                 elif not report:
                     report = content.strip()
                 if not report.strip() and not attachments:
+                    if fast:
+                        raise ValueError(
+                            "用法：“/mcairun 需求描述”，例： “/mcairun 把 cti 服最大人数改成 30 并重启” ；也可先回复/引用消息再发 “/mcairun [补充说明]” 。"
+                        )
                     raise ValueError(
                         f"请填写问题描述或附上文件/图片。\n用法：“/mcainew {name} 问题描述”，或先回复/引用一条包含问题的消息再发 “/mcainew {name}” 。"
                     )
-                self.tasks.check_create(group, name)
+                if not fast:
+                    self.tasks.check_create(group, name)
                 task = uuid.uuid4().hex if attachments else None
                 workspace = self.tasks.workspace
-                options, notices = {}, []
+                options, notices = ({"mode": "fast"} if fast else {}), []
                 try:
                     if task:
                         self.acknowledge_command(event, trace, task_id=task)
@@ -1186,11 +1228,11 @@ class MCAI(Star):
                         if not saved and not report.strip():
                             yield reply("\n".join(notices))
                             return
-                        options = {
-                            "task_id": task,
-                            "attachments": records,
-                            "workspace_root": str(workspace.root) if saved else None,
-                        }
+                        options.update(
+                            task_id=task,
+                            attachments=records,
+                            workspace_root=str(workspace.root) if saved else None,
+                        )
                     if quoted_origin is not None:
                         options["quoted_origin"] = quoted_origin
                         options["admin_report"] = content.strip()
@@ -1219,7 +1261,8 @@ class MCAI(Star):
                 hints = {
                     "mcaisay": "用法：“/mcaisay 任务名 内容”，例： “/mcaisay 主城卡顿 坐标 120 65 -300 复现” ；忘记任务名可用 “/mcailist” 查看。",
                     "mcaisaymode": "用法：“/mcaisaymode 任务名 true|false”（true 开启、false 暂停普通成员补充）；忘记任务名可用 “/mcailist” 查看。",
-                    "mcaiapply": "用法：“/mcaiapply 任务名 短码”，例： “/mcaiapply 主城卡顿 9F2A7C” ；忘记任务名可用 “/mcailist” 查看，查看短码可用 “/mcaiplan 任务名” 。",
+                    "mcaiapply": "用法：“/mcaiapply 任务名 短码”，例： “/mcaiapply 主城卡顿 9F2A7C” ；本群短码唯一时可用 “/mcaiapply 短码” 。忘记任务名可用 “/mcailist” 查看，查看短码可用 “/mcaiplan 任务名” 。",
+                    "mcaidone": "用法：“/mcaidone 任务名 [归档|不归档]”；也支持 --archive、--no-archive 或 手动。忘记任务名可用 “/mcailist” 查看。",
                 }
                 raise ValueError(
                     hints.get(
@@ -1227,7 +1270,11 @@ class MCAI(Star):
                         f"用法：“/{command} 任务名”；忘记任务名可用 “/mcailist” 查看，或发送 “/mcaihelp” 查看全部用法。",
                     )
                 )
-            job = self.tasks.find(group, name)
+            code = content.strip()
+            if command == "mcaiapply" and not code:
+                job, code = self.tasks.find_by_approval_code(group, name)
+            else:
+                job = self.tasks.find(group, name)
             trace["task"] = job["id"]
             if command == "mcaisay":
                 if not content.strip() and not attachments:
@@ -1293,7 +1340,6 @@ class MCAI(Star):
                     )
                 )
             elif command == "mcaiapply":
-                code = content.strip()
                 self.tasks.check_approve(job, code)
                 await self.tasks.wait_worker_idle(job)
                 self.tasks.approve(job, sender, code)
@@ -1302,7 +1348,17 @@ class MCAI(Star):
                 self.tasks.stop(job)
                 self.acknowledge_command(event, trace)
             elif command == "mcaidone":
-                self.tasks.stop(job, done=True)
+                option = content.strip()
+                if not option:
+                    self.tasks.stop(job, done=True)
+                elif option in ("--archive", "归档", "--no-archive", "不归档", "手动"):
+                    self.tasks.stop(
+                        job, done=True, archive=option in ("--archive", "归档")
+                    )
+                else:
+                    raise ValueError(
+                        "用法：“/mcaidone 任务名 [归档|不归档]”；也支持 --archive、--no-archive 或 手动。"
+                    )
                 self.acknowledge_command(event, trace)
             elif command == "mcairesume":
                 if job["state"] == "paused" and not job["stop_requested"]:

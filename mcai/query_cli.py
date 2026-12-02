@@ -131,6 +131,7 @@ EXAMPLES = {
     ],
     "diagnostics": [
         ["diagnostics", "jvm", "--samples", "1"],
+        ["diagnostics", "chunk-jfr"],
         ["diagnostics", "memory-jfr", "--duration-seconds", "25"],
         [
             "diagnostics",
@@ -183,9 +184,11 @@ GUIDANCE = {
     '先children看结构，再select定向取值。value/expected使用带类型SNBT，如1b、2L、"文字"；expected=null只表示已核实字段不存在。preview-batch不写入；scan支持playerdata/saved_data/glob跨文件检索与冻结目标。',
     "region-nbt": "x/z是全局区块坐标。read/select读取磁盘存档；preview-batch只预览changes。实际region_batch须提案。",
     "region-blocks": "read的block-x/y/z是全局方块坐标；search的x/z是全局区块坐标；preview-batch预览批量方块修改。可按dimension与world-path自动定位。磁盘数据不代表未保存的服内现场。",
+    "region-check": "省略x/z检查整份文件（0字节空区域返回valid=true,empty=true；非空缺头返回unverifiable）；提供x/z点检查并返回fingerprint。",
     "region-scan": "bounds为全局方块[minX,minY,minZ,maxX,maxY,maxZ]；先限定必要范围。capture-targets冻结修改目标，target_fingerprint作为后续manifest_sha256。计数不代表实测耗时。",
     "logs": "默认view=events返回完整多行异常归组、次数、代表栈及罕见组。先据此选择，再用view=value读必要原文；时间按实例本地ISO格式。",
     "diagnostics": "process采集CPU/I/O增量、内存和线程；jvm还采集实际JDK的参数、堆概要和线程快照。"
+    "chunk-jfr默认静默录制60秒区块生成与区域读写JFR（需复现时传--notify-user）；"
     "memory-jfr默认25秒（10至60）；memory-trend默认300秒，每60秒采样，末尾可附JFR。"
     "class-histogram可能暂停JVM；heap-dump可能停顿并占用数GB，须提供--admin-feedback-id；hprof-summary分析实例或任务范围内已有的.hprof或.hprof.gz。"
     "在线模式省略pid需唯一Java，采集绑定实例会话和进程创建时间。",

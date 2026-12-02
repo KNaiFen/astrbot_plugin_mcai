@@ -22,6 +22,7 @@ from .agent_runtime import (
 )
 from .cleanup import settled
 from .client import ReleaseDeferred, RemoteError
+from .evidence import evidence_view
 from .knowledge import Knowledge
 from .model_usage import task_usage
 from .paths import resolve_file
@@ -31,9 +32,10 @@ from .plans import (
     plan_identity,
     plan_sections,
     plan_text,
+    validate_group_console_command,
 )
 from .review import digest
-from .tool_results import plain_output
+from .tool_results import RESULT_CHAR_LIMIT, model_result, plain_output
 from .web import WebPages
 
 MESSAGE_RETRY_DELAYS = (2, 5, 10, 30, 60)
@@ -56,6 +58,48 @@ logger = logging.getLogger(__name__)
 
 def occupies_instance(job):
     return job["state"] not in ("done", "stopped") or job.get("cancel_pending", False)
+
+
+def brief_from_archive(text):
+    title = re.search(r"(?m)^\s*-\s*标题[：:]\s*([^\n]+)", text)
+    section = re.search(r"(?m)^###\s+结论与适用条件\s*$", text)
+    body = text[section.end() :] if section else text
+    lines = (
+        line.strip()
+        for line in body.splitlines()
+        if not re.match(r"^\s*(?:#|```|<!--|-\s*\w+[：:])", line)
+    )
+    first = next((line for line in lines if line), "")
+    conclusion = re.split(r"(?<=[。！？!?])", first, maxsplit=1)[0]
+    parts = [title[1].strip() if title else "", conclusion]
+    return re.sub(
+        r"[`*_#]", "", "。".join(dict.fromkeys(p.strip("- >") for p in parts if p))
+    ).strip()[:120]
+
+
+def has_task_activity(job):
+    return bool(
+        any(
+            message.get("role") == "assistant"
+            for message in (job.get("messages") or ())
+        )
+        or job.get("feedback")
+        or job.get("repairs")
+        or job.get("final_reply")
+    )
+
+
+def brief_without_activity(job):
+    label = {
+        "manual_close": "已手动收尾",
+        "resolved": "已验收",
+    }.get(job.get("resolution"), "已中止")
+    report = " ".join((job.get("report") or "").split())
+    if not report:
+        return f"无初始描述与排查记录（{label}）"
+    prefix = f"{job['instance']}：" if job.get("instance") else ""
+    suffix = f"（尚未完成排障，{label}）"
+    return f"{prefix}{report}"[: 100 - len(suffix)] + suffix
 
 
 def can_escalate_force(control, result):
@@ -235,6 +279,18 @@ class Tasks:
         self.knowledge = Knowledge(store.directory)
         self.web = WebPages(store)
         self.archive_workers = {}
+        self.brief_workers = {}
+        self.brief_batch_worker = None
+        self.brief_batch = {
+            "running": False,
+            "total": 0,
+            "completed": 0,
+            "failed": 0,
+            "skipped": 0,
+            "current_id": None,
+            "current_name": None,
+            "errors": [],
+        }
         self.control_workers = {}
         self.create_lock = asyncio.Lock()
         self.reference_lock = asyncio.Lock()
@@ -396,6 +452,36 @@ class Tasks:
                 "没有这个进行中的任务。使用 “/mcailist” 查看当前群任务，或 “/mcaihelp” 查看用法。"
             )
         return matches[0]
+
+    def find_by_approval_code(self, group, token):
+        token = token.strip()
+        code = token.upper()
+        active = [
+            job
+            for job in self.jobs.values()
+            if job["group"] == group
+            and job["state"] not in ("done", "stopped")
+            and not job.get("stop_requested")
+        ]
+        matches = [
+            job
+            for job in active
+            if job.get("plan") and job["plan"]["approval_code"].upper() == code
+        ]
+        if len(matches) == 1:
+            return matches[0], token
+        if len(matches) > 1:
+            raise ValueError(
+                f"当前有多个待批准方案使用短码「{code}」，请带上任务名批准：“/mcaiapply 任务名 {code}” 。"
+            )
+        if any(
+            job["name"] == token.strip("“”\"'「」") or job["name"] == token
+            for job in active
+        ):
+            return self.find(group, token), ""
+        raise ValueError(
+            f"没有找到短码「{code}」对应的待批准方案，请核对短码，或用 “/mcailist” 查看本群任务。"
+        )
 
     async def start(self):
         if self.outbox_worker is not None:
@@ -759,6 +845,19 @@ class Tasks:
         ):
             raise ValueError("任务名已存在")
 
+    def next_fast_name(self, group):
+        seq = self.store.get("fast_seq", group) or 0
+        active_names = {
+            job["name"]
+            for job in self.jobs.values()
+            if job["group"] == group and job["state"] not in ("done", "stopped")
+        }
+        seq += 1
+        while f"r{seq}" in active_names:
+            seq += 1
+        self.store.save("fast_seq", group, seq)
+        return f"r{seq}"
+
     async def create(
         self,
         group,
@@ -773,6 +872,7 @@ class Tasks:
         workspace_root=None,
         quoted_origin=None,
         admin_report=None,
+        mode="normal",
     ):
         entry = await self.instance_entry(instance) if instance is not None else None
         async with self.create_lock:
@@ -789,6 +889,7 @@ class Tasks:
                 workspace_root,
                 quoted_origin=quoted_origin,
                 admin_report=admin_report,
+                mode=mode,
                 wake=False,
             )
             if job.get("directory"):
@@ -814,8 +915,11 @@ class Tasks:
         *,
         quoted_origin=None,
         admin_report=None,
+        mode="normal",
         wake=True,
     ):
+        if mode == "fast" and name is None:
+            name = self.next_fast_name(group)
         self.check_create(group, name)
         if entry and any(
             job.get("directory") == entry["canonical_directory"]
@@ -858,6 +962,8 @@ class Tasks:
             "say_paused": False,
             "repair_submitted": False,
         }
+        if mode == "fast":
+            job["mode"] = mode
         if quoted_origin is not None:
             job["quoted_origin"] = quoted_origin
         if admin_report is not None:
@@ -875,7 +981,9 @@ class Tasks:
         if ready:
             self.message(
                 job,
-                f"开始排查。\n群成员可用 “/mcaisay {name} 内容” 补充线索；普通群聊不会进入任务。\n查看进度：“/mcaistatus {name}”",
+                f"已进入快通道，完成后将自动收尾释放实例；如需补充可用 “/mcaisay {name} 内容” 。"
+                if mode == "fast"
+                else f"开始排查。\n群成员可用 “/mcaisay {name} 内容” 补充线索；普通群聊不会进入任务。\n查看进度：“/mcaistatus {name}”",
             )
             if wake:
                 self.wake(job)
@@ -888,14 +996,43 @@ class Tasks:
         return job
 
     async def instances(self):
-        entries = await self.client.request("GET", "/instances")
+        return self._with_occupancy(await self.client.request("GET", "/instances"))
+
+    def _with_occupancy(self, entries):
+        occupied = {directory for directory, _ in self.active_instances()}
         for item in entries:
-            item["occupied"] = any(
-                job.get("directory") == item["canonical_directory"]
-                and occupies_instance(job)
-                for job in self.jobs.values()
-            )
+            item["occupied"] = item["canonical_directory"] in occupied
         return entries
+
+    async def instances_snapshot(self, *, timeout=2.0):
+        try:
+            entries = await asyncio.wait_for(
+                self.client.request("GET", "/instances", once=True, timeout=timeout),
+                timeout=timeout + 0.5,
+            )
+        except (
+            RemoteError,
+            aiohttp.ClientError,
+            OSError,
+            TimeoutError,
+            ValueError,
+            RuntimeError,
+        ):
+            return None
+        fields = {
+            "instance",
+            "description",
+            "directory",
+            "running",
+            "window_online",
+            "is_test",
+            "occupied",
+            "selectable",
+        }
+        return [
+            {key: value for key, value in item.items() if key in fields}
+            for item in self._with_occupancy(entries)
+        ]
 
     async def instance_entry(self, instance):
         entry = next(
@@ -986,6 +1123,23 @@ class Tasks:
                 reason=reason,
             )
             await self.sync_activity()
+        summary = {}
+        try:
+            summary = await asyncio.wait_for(
+                self.client.request(
+                    "GET", f"/instances/{instance}/summary", once=True, timeout=2.0
+                ),
+                timeout=2.5,
+            )
+        except (
+            RemoteError,
+            aiohttp.ClientError,
+            OSError,
+            TimeoutError,
+            ValueError,
+            RuntimeError,
+        ):
+            pass
         for previous in self.jobs.values():
             if previous.get("directory") == directory and previous["state"] in (
                 "done",
@@ -993,25 +1147,117 @@ class Tasks:
             ):
                 if previous.get("archive_state") in ("pending", "ready"):
                     self.archive_later(previous)
-        try:
-            history = self.knowledge.context(
-                directory,
-                job["report"]
-                + "\n"
-                + "\n".join(item["text"] for item in job["feedback"]),
-            )
-        except (OSError, ValueError) as exc:
-            history = {"error": str(exc)}
-            self.log(
-                job, "knowledge_context_error", directory=directory, error=str(exc)
-            )
+        if job.get("mode") == "fast":
+            history = {
+                "skipped": True,
+                "note": "轻度快通道默认不展开历史排障经验；如确需参考可手动调用 mc_history",
+            }
+        else:
+            try:
+                history = self.knowledge.context(
+                    directory,
+                    job["report"]
+                    + "\n"
+                    + "\n".join(item["text"] for item in job["feedback"]),
+                )
+            except (OSError, ValueError) as exc:
+                history = {"error": str(exc)}
+                self.log(
+                    job, "knowledge_context_error", directory=directory, error=str(exc)
+                )
         return {
+            **{
+                field: summary[field]
+                for field in ("probe", "worlds", "configured_java", "recent_incidents")
+                if field in summary and field not in entry
+            },
             **entry,
             "selected": True,
             "previous_directory": old,
             "old_plan_invalidated": old is not None and old != directory,
             "history": history,
         }
+
+    async def run_console_command(self, name, command, sender):
+        cleaned = validate_group_console_command(command, instance=name)
+        await self.wait_stopping_jobs(name, None)
+        async with self.create_lock:
+            try:
+                rows = await self.client.request(
+                    "GET", "/instances", once=True, timeout=4
+                )
+                row = next((row for row in rows if row["instance"] == name), None)
+                if row is None:
+                    raise ValueError("实例不存在，请用 “/mcaiserver” 查看实例 ID。")
+                require_control_window(row, "")
+                if not row.get("console_available"):
+                    raise ValueError("服务端未运行或控制台不可用，未发送命令。")
+                directory = row["canonical_directory"]
+                for job in self.jobs.values():
+                    if job.get("directory") == directory and occupies_instance(job):
+                        if job.get("stop_requested") and job.get("cancel_pending"):
+                            raise ValueError(
+                                f"实例原任务「{job['name']}」正在收尾，请稍候重试。"
+                            )
+                        raise ValueError(
+                            f"实例已有活动群任务「{job['name']}」，请先处理该任务。"
+                        )
+                if control := self.store.get("web_control", directory):
+                    result = await self.web_control_status(control)
+                    if result is None or result["status"] in ("pending", "running"):
+                        raise ValueError(
+                            f"存在待核对的启停操作（{control['id']}），请在设置页核对原编号。"
+                        )
+            except (RemoteError, aiohttp.ClientError, OSError, TimeoutError) as exc:
+                raise ValueError(
+                    f"无法读取 B 的实例或启停状态：{str(exc) or type(exc).__name__}"
+                ) from exc
+
+            operation_id = uuid.uuid4().hex
+            path = f"/operations/{operation_id}"
+            self.store.log(
+                "group_console_command",
+                operation=operation_id,
+                instance=name,
+                directory=directory,
+                sender=sender,
+                command=cleaned,
+            )
+            try:
+                async with asyncio.timeout(12):
+                    result = await self.client.request(
+                        "POST",
+                        path,
+                        once=True,
+                        timeout=8,
+                        json={
+                            "instance": name,
+                            "action": "console_command",
+                            "task_id": "group",
+                            "arguments": {
+                                "command": cleaned,
+                                "expected_directory": directory,
+                                "group_operator": sender,
+                            },
+                        },
+                    )
+                    while result["status"] in ("pending", "running"):
+                        await asyncio.sleep(0.15)
+                        result = await self.client.request("GET", path, once=True)
+            except (RemoteError, aiohttp.ClientError, OSError, TimeoutError) as exc:
+                error = str(exc) or type(exc).__name__
+                if isinstance(exc, RemoteError) and error.startswith("HTTP 400: "):
+                    raise ValueError(error.removeprefix("HTTP 400: ")) from exc
+                raise ValueError(
+                    f"未能确认控制台命令结果（操作编号 {operation_id}）：{error}。请核对原编号。"
+                ) from exc
+            if result["status"] == "failed":
+                raise ValueError(
+                    f"控制台操作失败（操作编号 {operation_id}）：{result['error']}"
+                )
+            if result["result"].get("cancelled"):
+                raise ValueError(f"控制台操作已取消（操作编号 {operation_id}）。")
+            return result["result"]
 
     async def control_instance(
         self,
@@ -1324,6 +1570,8 @@ class Tasks:
                     text = f"执行失败：{result['error']}"
                 elif result["result"].get("cancelled"):
                     text = "操作已取消。"
+                elif control["action"] in ("start", "restart", "forcerestart"):
+                    text = "已拉起启动器（尚未确认 MC 开服就绪，请用 “/mcaiserver” 或日志核对）。"
                 else:
                     text = "执行成功。"
                 self.queue_control_result(control, text)
@@ -1333,6 +1581,128 @@ class Tasks:
     def archive_later(self, job):
         if job["id"] not in self.archive_workers:
             self.archive_workers[job["id"]] = asyncio.create_task(self.archive(job))
+
+    def brief_later(self, job, *, force=False):
+        key = job["id"]
+        if key in self.brief_workers or (job.get("brief") and not force):
+            return False
+        worker = asyncio.create_task(self.generate_brief(key, force=force))
+        self.brief_workers[key] = worker
+        worker.add_done_callback(lambda _: self.brief_workers.pop(key, None))
+        return True
+
+    async def generate_brief(self, key, *, force):
+        async with self.create_lock:
+            job = self.jobs.get(key) or next(
+                self.store.task_records(selected=[key]), None
+            )
+            if (
+                job is None
+                or job["state"] in ("running", "applying")
+                or (job.get("brief") and not force)
+            ):
+                return "skipped", None
+            # No await while copying the inputs; later changes belong to the live task.
+            job = copy.deepcopy(job)
+        try:
+            if job.get("archive_text") and not force:
+                text = brief_from_archive(job["archive_text"])
+            else:
+                text = await self.agent.brief(self, job)
+            if not text:
+                raise ValueError("任务介绍返回空内容")
+            fields = {"brief": text, "brief_updated_at": time.time()}
+            outcome, error = "completed", None
+        except Exception as exc:
+            outcome, error = "failed", f"{type(exc).__name__}: {exc}"
+            fields = {"brief_error": error}
+            self.log(job, "brief_failed", error=error)
+        async with self.create_lock:
+            target = self.store.get("task", key)
+            if target is None:
+                return "skipped", None
+            live = self.jobs.get(key)
+            if not force and (live if live is not None else target).get("brief"):
+                return "skipped", None
+            for record in (target, live):
+                if record is not None:
+                    if error is None:
+                        record.pop("brief_error", None)
+                    record.update(fields)
+            self.store.save("task", key, target)
+        return outcome, error
+
+    def start_brief_batch(self, task_ids, *, force=False, sender=None):
+        if self.brief_batch["running"]:
+            raise ValueError("已有批量总结正在进行")
+        queued = []
+        for key in task_ids:
+            job = self.jobs.get(key) or self.store.get("task", key)
+            if job is None:
+                raise ValueError("所选任务不存在")
+            if (
+                job["state"] not in ("running", "applying")
+                and key not in self.brief_workers
+                and (force or not job.get("brief"))
+            ):
+                queued.append((key, job["name"]))
+        batch = self.brief_batch = {
+            "running": bool(queued),
+            "total": len(task_ids),
+            "completed": 0,
+            "failed": 0,
+            "skipped": len(task_ids) - len(queued),
+            "current_id": None,
+            "current_name": None,
+            "errors": [],
+        }
+        if queued:
+            self.store.log(
+                "brief_batch_started", sender=sender, tasks=[key for key, _ in queued]
+            )
+            self.brief_batch_worker = asyncio.create_task(
+                self.run_brief_batch(queued, force=force)
+            )
+            self.brief_batch_worker.add_done_callback(
+                lambda _: batch.update(
+                    running=False, current_id=None, current_name=None
+                )
+            )
+        return {"queued": len(queued), "skipped": batch["skipped"], "batch": batch}
+
+    async def run_brief_batch(self, queued, *, force):
+        batch = self.brief_batch
+        capacity = asyncio.Semaphore(2)
+        active = {}
+
+        async def summarize(key, name):
+            async with capacity:
+                if not self.brief_later({"id": key}, force=force):
+                    batch["skipped"] += 1
+                    return
+                active[key] = name
+                batch.update(current_id=key, current_name=name)
+                try:
+                    outcome, error = await self.brief_workers[key]
+                    batch[outcome] += 1
+                    if error:
+                        batch["errors"].append(
+                            {"id": key, "name": name, "error": error}
+                        )
+                finally:
+                    active.pop(key)
+                    current = next(iter(active), None)
+                    batch.update(current_id=current, current_name=active.get(current))
+
+        async with asyncio.TaskGroup() as group:
+            for key, name in queued:
+                group.create_task(summarize(key, name))
+
+    async def cancel_brief_batch(self):
+        if worker := self.brief_batch_worker:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+        return self.brief_batch
 
     async def archive(self, job):
         try:
@@ -1524,8 +1894,6 @@ class Tasks:
                                     identity=f"archive-cyber-exhausted-{job['id']}",
                                 )
                             return
-                    job.update(archive_state="ready", archive_text=text)
-                    self.save(job)
                 else:
                     for attempt in range(attempts):
                         job["archive_attempt"] = attempt + 1
@@ -1534,8 +1902,6 @@ class Tasks:
                             text = await self.agent.summarize(self, job)
                             if not text.strip():
                                 raise ValueError("验收总结返回空内容")
-                            job.update(archive_state="ready", archive_text=text)
-                            self.save(job)
                             break
                         except asyncio.CancelledError:
                             raise
@@ -1559,6 +1925,12 @@ class Tasks:
                             if not retryable(exc) or attempt + 1 == attempts:
                                 return
                             await asyncio.sleep(RETRY_DELAYS[min(attempt, 1)])
+                async with self.create_lock:
+                    job.update(archive_state="ready", archive_text=text)
+                    if not job.get("brief") and (brief := brief_from_archive(text)):
+                        job.update(brief=brief, brief_updated_at=time.time())
+                        job.pop("brief_error", None)
+                    self.save(job)
             await self.knowledge.append(job, job["archive_text"])
             job["archive_state"] = "completed"
             job.pop("archive_error", None)
@@ -1782,6 +2154,22 @@ class Tasks:
         approved = job.get("approved_plan")
         return approved if approved and approved["status"] == "active" else None
 
+    def can_auto_close_fast(self, job, *, say_queued=False):
+        return (
+            job.get("mode") == "fast"
+            and not say_queued
+            and not job.get("plan")
+            and not self.active_plan(job)
+            and not job.get("failed_operation")
+            and not job.get("background")
+            and not job.get("pending")
+            and not job.get("trial")
+            and not job.get("trial_required")
+            and not job.get("has_test_server")
+            and not job.get("stop_requested")
+            and job["state"] != "paused"
+        )
+
     def require_plan(self, job, plan_id):
         approved = self.active_plan(job)
         if not approved or approved["snapshot"]["plan"]["id"] != plan_id:
@@ -1950,7 +2338,7 @@ class Tasks:
         self.message(job, "收到，正在执行。")
         self.wake(job)
 
-    def stop(self, job, done=False):
+    def stop(self, job, done=False, *, archive=None):
         if job["stop_requested"] or job["state"] in ("done", "stopped"):
             raise ValueError("任务正在结束或已停止，不能再次中止或验收")
         waiver = job.get("trial_release_waived")
@@ -1973,12 +2361,21 @@ class Tasks:
         job["stop_requested"] = True
         job["cancel_pending"] = True
         job["finish_as"] = "done" if done else "stopped"
+        if done and archive is None:
+            archive = job["state"] != "paused" and not self.active_plan(job)
+        job["resolution"] = (
+            ("resolved" if archive else "manual_close") if done else "stopped"
+        )
         if done and job.get("trial_published"):
             job.setdefault("cleanup", {"operation": uuid.uuid4().hex, "pending": True})
         self.end_plan(
             job,
-            "completed" if done else "stopped",
-            "管理员验收" if done else "管理员中止",
+            "completed" if done and archive else "stopped",
+            {
+                "resolved": "管理员验收",
+                "manual_close": "管理员手动收尾",
+                "stopped": "管理员中止",
+            }[job["resolution"]],
         )
         self.agent.stop(job["id"])
         request = self.model_requests.get(job["id"])
@@ -2143,13 +2540,66 @@ class Tasks:
                 and result["complete"]
                 and not result["items"]
             ):
-                job["pending"].append(
-                    {
-                        "sender": "system",
-                        "text": "后台诊断任务结束："
-                        + json.dumps(plain_output(result), ensure_ascii=False),
-                    }
+                formatted = (
+                    plain_output(result)
+                    if result["status"] == "unavailable"
+                    else model_result(
+                        "mc_job_read", {"job_id": key, "after": cursor}, result
+                    )
                 )
+                prefix = "后台诊断任务结束："
+                limit = RESULT_CHAR_LIMIT - len(prefix)
+                content = json.dumps(formatted, ensure_ascii=False)
+                if len(content) > limit:
+                    entry = self.store.event(
+                        "context:" + job["id"],
+                        {"tool": "mc_job_read", "job_id": key, "result": formatted},
+                    )
+                    self.store.event(
+                        "context_index:" + job["id"],
+                        {"entry": entry, "tool": "mc_job_read"},
+                    )
+                    data = formatted.get("data", formatted)
+                    compact = {
+                        "job_id": key,
+                        "status": result["status"],
+                        "context_entry": entry,
+                    }
+                    next_call = formatted.get(
+                        "next_call",
+                        {"name": "mc_context_history", "arguments": {"entry": entry}},
+                    )
+                    for field, value in (
+                        ("next_call", next_call),
+                        *(
+                            (field, data[field])
+                            for field in (
+                                "kind",
+                                "complete",
+                                "cursor",
+                                "next_cursor",
+                                "error",
+                                "summary",
+                                "progress",
+                            )
+                            if field in data
+                        ),
+                    ):
+                        compact[field] = value
+                        if len(json.dumps(compact, ensure_ascii=False)) > limit - 400:
+                            del compact[field]
+                    compact["overview"] = evidence_view(
+                        data,
+                        limit - len(json.dumps(compact, ensure_ascii=False)) - 20,
+                        base_path=("result", "data")
+                        if "data" in formatted
+                        else ("result",),
+                    )
+                    content = json.dumps(compact, ensure_ascii=False)
+                    if len(content) > limit:
+                        del compact["overview"]
+                        content = json.dumps(compact, ensure_ascii=False)
+                job["pending"].append({"sender": "system", "text": prefix + content})
             background.pop(key)
             self.save(job)
 
@@ -2251,6 +2701,13 @@ class Tasks:
                                     "operation": key,
                                     "approved_by": approved_by,
                                     "result": result,
+                                    "actions": [
+                                        step["action"]
+                                        for step in job["applied_plan"]["steps"]
+                                    ]
+                                    if result.get("steps")
+                                    and not result.get("cancelled")
+                                    else [],
                                     "environment": job["applied_plan"].get(
                                         "environment", "production"
                                     ),
@@ -2280,6 +2737,7 @@ class Tasks:
                                 {"sender": "system", "text": str(exc)}
                             )
                         except RemoteError as exc:
+                            stop_timeout = "正常停服超时" in str(exc)
                             if (
                                 release
                                 and (
@@ -2369,6 +2827,11 @@ class Tasks:
                                         "查清原因后可在原批准范围内调整。"
                                         if test_only
                                         else "原方案已停止；继续诊断，新的修改须重新审核和批准。"
+                                    )
+                                    + (
+                                        "若控制台尾行显示世界已存盘，且 status.java_processes 只有一个滞留 Java 进程，可核对其 pid、created 和窗口 session_id，将 force_stop 与后续操作合并为新方案送审批准，无需默认抓线程栈或重复 stop。"
+                                        if stop_timeout
+                                        else ""
                                     )
                                     + json.dumps(
                                         {
@@ -2487,6 +2950,7 @@ class Tasks:
                     job["state"] = job.get("finish_as", "stopped")
                     if (
                         job["state"] == "done"
+                        and job.get("resolution", "resolved") == "resolved"
                         and job.get("directory")
                         and hasattr(self.agent, "summarize")
                     ):
@@ -2517,15 +2981,37 @@ class Tasks:
                             if job["state"] == "done"
                             else "aborted",
                         }
+                    if not job.get("cleanup") and (
+                        final_text := job.pop("auto_close_text", None)
+                    ):
+                        release = "并释放实例" if job.get("directory") else ""
+                        self.message(
+                            job,
+                            final_text
+                            + f"\n（快通道任务「{job['name']}」已自动结束{release}，未写入经验知识库。）",
+                            job["admin"],
+                            identity=f"finish-{job['id']}",
+                        )
                     self.save(job)
                     if job.get("directory"):
                         await self.sync_activity()
                     if (
                         job["state"] == "done"
+                        and job.get("resolution", "resolved") == "resolved"
                         and job.get("archive_state") in ("pending", "ready")
                         and hasattr(self.agent, "summarize")
                     ):
                         self.archive_later(job)
+                    elif not job.get("brief") and job["state"] in ("done", "stopped"):
+                        if not has_task_activity(job):
+                            job.update(
+                                brief=brief_without_activity(job),
+                                brief_updated_at=time.time(),
+                            )
+                            job.pop("brief_error", None)
+                            self.save(job)
+                        elif hasattr(self.agent, "brief"):
+                            self.brief_later(job)
                 if not self.closing and job.get("cleanup", {}).get("pending"):
                     try:
                         await self.cleanup_trial(job)
@@ -2541,9 +3027,17 @@ class Tasks:
                             job["cleanup"]["error"] = error
                             self.log(job, "trial_cleanup_pending", error=error)
                             self.save(job)
-                if finish:
+                if not self.closing and (
+                    finish
+                    or job.get("auto_close_text")
+                    and not job.get("cancel_pending")
+                ):
                     if job["state"] == "done":
-                        finish_text = "已验收，任务结束。"
+                        finish_text = (
+                            "已手动收尾，任务结束（未写入经验知识库）。"
+                            if job.get("resolution") == "manual_close"
+                            else "已验收，任务结束。"
+                        )
                     elif job.get("directory") or job.get("instance"):
                         finish_text = "任务已中止，实例已释放。"
                     else:
@@ -2558,7 +3052,20 @@ class Tasks:
                             finish_text += f"试服清理失败：{cleanup['error']}。请到设置页「运行概览」强制停止或删除试服。"
                         else:
                             finish_text += "测试服已一并清理。"
-                    self.message(job, finish_text, identity=f"finish-{job['id']}")
+                    if final_text := job.pop("auto_close_text", None):
+                        finish_text = (
+                            final_text
+                            + "\n（快通道自动收尾）"
+                            + finish_text.removeprefix("已手动收尾，")
+                        )
+                        self.message(
+                            job,
+                            finish_text,
+                            job["admin"],
+                            identity=f"finish-{job['id']}",
+                        )
+                    elif not job.get("auto_closed"):
+                        self.message(job, finish_text, identity=f"finish-{job['id']}")
             except RemoteError as exc:
                 job["cancel_error"] = f"{type(exc).__name__}: {exc}"
                 self.log(job, "task_cancel_failed", error=job["cancel_error"])
@@ -2582,6 +3089,8 @@ class Tasks:
         workers = [
             *self.workers.values(),
             *self.archive_workers.values(),
+            *self.brief_workers.values(),
+            *([self.brief_batch_worker] if self.brief_batch_worker else []),
             *self.control_workers.values(),
         ]
         for worker in workers:

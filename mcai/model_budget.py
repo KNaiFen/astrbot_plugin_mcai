@@ -16,6 +16,7 @@ BASELINE_FACTORS = {
     "review": 1.6,
     "review_compaction": 1.6,
     "archive": 1.6,
+    "brief": 1.6,
 }
 MIN_CALIBRATED_FACTORS = dict.fromkeys(BASELINE_FACTORS, 1.10)
 MIN_CALIBRATED_FACTORS["main"] = 1.05

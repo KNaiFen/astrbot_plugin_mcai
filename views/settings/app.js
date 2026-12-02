@@ -839,8 +839,28 @@ document.querySelector('#export-diagnostics').onclick = function () {
       include_raw_api: document.querySelector('#diagnostics-raw-api').checked,
     });
     const reordered = result.reordered_files?.length ? `。以下日志时间倒序，已在临时副本中排序：${result.reordered_files.join('、')}` : '';
-    document.querySelector('#diagnostics-result').textContent = `已保存 ${result.entries} 条事件：${result.path}${reordered}`;
-    await bridge.download('diagnostics/file', { filename: result.filename }, result.filename);
+    const status = document.querySelector('#diagnostics-result'), list = document.querySelector('#diagnostics-downloads');
+    list.replaceChildren();
+    const download = file => bridge.download('diagnostics/file', { filename: file.filename }, file.filename);
+    if (result.files?.length) {
+      status.textContent = `已分别生成 ${result.files.length} 个独立诊断 ZIP（共 ${result.entries} 条事件）${reordered}`;
+      for (const file of result.files) {
+        const row = node('div', null, 'data-item');
+        const control = button('下载', () => action(control, () => download(file)));
+        const controls = node('div', null, 'data-actions'); controls.append(control);
+        row.append(node('h3', file.name), node('p', `${file.filename} · ${file.entries} 条事件`), controls);
+        list.append(row);
+      }
+      const failed = [];
+      for (const [index, file] of result.files.entries()) {
+        if (index) await new Promise(resolve => setTimeout(resolve, 150));
+        try { await download(file); } catch { failed.push(file.name); }
+      }
+      if (failed.length) status.textContent += `。自动下载失败：${failed.join('、')}，可手动点击下载。`;
+    } else {
+      status.textContent = `已保存 ${result.entries} 条事件：${result.path}${reordered}`;
+      await download(result);
+    }
   });
 };
 const hostApi = (view, params = {}) => api('GET', 'management/host', { view, ...params });

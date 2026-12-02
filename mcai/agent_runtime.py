@@ -475,10 +475,22 @@ def cybersecurity_risk_error(error):
     return False
 
 
+def completed_empty_output_error(error):
+    return any(
+        any(cls.__name__ == "EmptyModelOutputError" for cls in type(item).__mro__)
+        and "no usable output" in str(item).lower()
+        for item in error_chain(error)
+    )
+
+
 def retryable(error):
-    if isinstance(
-        error, (ModelRefusalError, ModelOutputTruncatedError, UsageWriteError)
-    ) or cybersecurity_risk_error(error):
+    if (
+        isinstance(
+            error, (ModelRefusalError, ModelOutputTruncatedError, UsageWriteError)
+        )
+        or completed_empty_output_error(error)
+        or cybersecurity_risk_error(error)
+    ):
         return False
     status = getattr(error, "status_code", None)
     if status is not None:
@@ -975,6 +987,7 @@ async def model_request(
     recover_if=context_length_error,
     check_stop=True,
     summary=False,
+    persist_retry=True,
     validate=None,
     failover=None,
     origin=None,
@@ -984,6 +997,9 @@ async def model_request(
     cyber_fallback_action="pause",
     cyber_prompt_active=None,
 ):
+    if not persist_retry:
+        job = {"id": job["id"]}
+    save_state = tasks.save if persist_retry else lambda _: None
     primary_id = backup_id = ""
     has_backup = False
     if failover is not None:
@@ -1190,14 +1206,18 @@ async def model_request(
             if check_stop and (reason := tasks.check_token_limit(job)):
                 raise ModelUnavailable(reason)
             job["model_retry"] = state
-            if notify_retry():
-                tasks.save(job)
+            if not state.get("empty_output_failures") and notify_retry():
+                save_state(job)
             while True:
                 if check_stop and (job["stop_requested"] or job["state"] == "paused"):
                     raise asyncio.CancelledError
                 now = time.time()
                 minutes = tasks.model_failure_pause_minutes if check_stop else 0
-                if minutes and "first_failed_at" in state:
+                if (
+                    minutes
+                    and "first_failed_at" in state
+                    and not state.get("empty_output_failures")
+                ):
                     elapsed = now - state["first_failed_at"]
                     if elapsed >= minutes * 60:
                         is_cyber = bool(state.get("cyber"))
@@ -1216,7 +1236,7 @@ async def model_request(
                 await asyncio.sleep(min(0.1, remaining))
             active = None
             state["attempt"] += 1
-            tasks.save(job)
+            save_state(job)
             api_complete = False
             try:
                 if failover is not None:
@@ -1246,7 +1266,7 @@ async def model_request(
                         slot_override=switch.slot, cyber_override=True
                     )
                     job["model_retry"] = state
-                    tasks.save(job)
+                    save_state(job)
                     continue
                 _, _, cur_has_backup = active_pair(bool(state.get("cyber")))
                 if switch.slot in ("primary", "backup") and (
@@ -1257,7 +1277,7 @@ async def model_request(
                     state["slot_failures"] = 0
                 state["attempt"] = max(0, state["attempt"] - 1)
                 job["model_retry"] = state
-                tasks.save(job)
+                save_state(job)
                 continue
             except (
                 asyncio.CancelledError,
@@ -1274,7 +1294,10 @@ async def model_request(
             except Exception as exc:
                 if check_stop and (reason := tasks.check_token_limit(job)):
                     raise ModelUnavailable(reason) from exc
-                if api_complete and not isinstance(exc, ReviewProtocolError):
+                empty_output = completed_empty_output_error(exc)
+                if api_complete and not (
+                    empty_output or isinstance(exc, ReviewProtocolError)
+                ):
                     reason = f"{stage}结果本地处理失败：{type(exc).__name__}: {exc}"
                     tasks.pause(job, reason)
                     raise ModelUnavailable(reason) from exc
@@ -1292,7 +1315,17 @@ async def model_request(
                 state["error_type"] = fast_error or slow_error or model_error_type(exc)
                 job["model_retry"] = state
                 tasks.log(job, "model_attempt_failed", **state)
-                tasks.save(job)
+                save_state(job)
+                if empty_output:
+                    state["empty_output_failures"] = (
+                        state.get("empty_output_failures", 0) + 1
+                    )
+                    if state["empty_output_failures"] >= min(attempts, 2):
+                        break
+                    state["next_retry_at"] = time.time() + RETRY_DELAYS[0]
+                    save_state(job)
+                    continue
+                state.pop("empty_output_failures", None)
                 if recover_context is not None and recover_if(exc):
                     try:
                         if failover is not None:
@@ -1313,7 +1346,7 @@ async def model_request(
                         )
                         job["model_retry"] = state
                         tasks.log(job, "context_compaction_failed", **state)
-                        tasks.save(job)
+                        save_state(job)
                         break
                     # This is a new, smaller request, not a transport retry.
                     prev_cyber = bool(state.get("cyber"))
@@ -1367,7 +1400,7 @@ async def model_request(
                         )
                         state["next_retry_at"] = time.time()
                         job["model_retry"] = state
-                        tasks.save(job)
+                        save_state(job)
                         continue
                     slot = state["slot"]
                     risk_exhausted = list(
@@ -1404,7 +1437,7 @@ async def model_request(
                         state["slot_failures"] = 0
                         state["next_retry_at"] = time.time()
                         job["model_retry"] = state
-                        tasks.save(job)
+                        save_state(job)
                         continue
                     break
                 if context_length_error(exc) or isinstance(
@@ -1544,7 +1577,7 @@ async def model_request(
                 state["next_retry_at"] = time.time() + delay
                 job["model_retry"] = state
                 notify_retry()
-                tasks.save(job)
+                save_state(job)
             else:
                 if failover is not None and active is not None:
                     is_cyber = bool(state.get("cyber"))
@@ -1566,12 +1599,12 @@ async def model_request(
                 job.pop("model_retry", None)
                 if check_stop:
                     tasks.check_token_limit(job)
-                tasks.save(job)
+                save_state(job)
                 return result
         reason = f"{stage}请求未完成：{state['error']}"
         if not pause_on_error:
             job.pop("model_retry", None)
-            tasks.save(job)
+            save_state(job)
             raise ValueError(reason) from last_error
         tasks.pause(job, reason)
         raise ModelUnavailable(reason) from last_error
@@ -2720,6 +2753,7 @@ mc_query diagnostics heap_dump 属于高开销在线取证（非状态变更，�
 mc_propose 的正式服方案和须批准的测试方案等待管理员批准，审核通过不代替应有的批准；允许范围明确的日常运维和故障修复方案。
 首次带continuation的提案同时审核允许范围、完成条件、后续规划（planned_stages）和首批步骤，其中 continuation.scope 必须明确限定具体目标对象（如指定文件、坐标/区块范围、特定模组）与允许动作类别，不得放行“排查或修复全服所有异常”等无边界宽泛授权；continuation.planned_stages 须与首批步骤及允许范围一致，如实说明后续动态推进阶段，不得夸大承诺或误导管理员。续批带plan_id时，以程序提供的approved_plan为已批准原文，结合observations审核具体步骤是否仍在范围内；范围内可更换命令或工具，无需再次人工批准。改变目标、扩大范围或失败后的新修复应拒绝沿用原批准，说明须重新提案。主模型的本批summary不能扩大原批准范围。
 纯在线 command 可不提供恢复备份，在方案中明确说明即可；不要求额外在线备份、停服或第二次人工确认。正式服文件修改仍须停服备份。
+正常 stop 超时，或控制台显示世界已存盘但旧 Java 仍未退出时，核对唯一 Java PID、process_created 和托管窗口 session_id。身份与实际步骤符合规则时允许 force_stop 后重启，或在同一方案中继续备份、改文件、启动和验证；无需因未抓 JVM 线程栈或未重试 stop 而拒绝。
 外部脚本内容缺失或实际效果无法确定时拒绝。不能依据文件名推断脚本安全。同一连续会话内，前序已核验的本机工具身份或临时对象归属在配置与哈希未变时可直接沿用，不重复阻断。
 scripts中planned为本批明确写入或恢复后的脚本正文；steps列出使用该版本的有效步骤下标（从0开始），未列steps的只供上下文参考。结合effective_steps判断真正会执行哪个版本。旧正文仅作变更前证据，已被替换且不会执行的旧依赖不要求补齐。unresolved_references是程序未解析或未读取的引用，不能当作已核实；若它影响本次实际执行则拒绝并指出缺少的具体材料。
 只评估当前调用的实际动作安全性、目标、范围与效果，不替主模型规划整个任务。在已批准的隔离或只读范围内，只要动作本身安全不越界，不因“该指标未必能直接解释最终根因”或“尚未完成后续验证”而拒绝。不要自行添加数量上限、在线备份或第二次管理员批准。拒绝须指出实际参数中违反规则的具体问题。

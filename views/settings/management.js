@@ -64,6 +64,8 @@ export function createManagement({ api, hostApi, bridge, action, show, loadHost,
   const dialogActions = $('#management-dialog-actions');
   let serverTimer, serverPending = false, trialOperations = 0;
   let serverRequest = 0;
+  let taskTimer, taskPage = 1, taskRequest = 0, taskView = null;
+  const taskSelection = new Set();
   const probes = new Map();
   const post = (name, data) => api('POST', `management/${name}`, data);
   const run = (label, handle, cls) => {
@@ -87,9 +89,10 @@ export function createManagement({ api, hostApi, bridge, action, show, loadHost,
     dialogActions.querySelectorAll(':scope > button').forEach(control => control.remove());
     if (!dialog.open) dialog.showModal();
     clearTimeout(serverTimer);
+    clearTimeout(taskTimer);
   }
-  function confirm(title, description, callback) {
-    modal(title, node('p', description));
+  function confirm(title, description, callback, ...fields) {
+    modal(title, node('p', description), ...fields);
     dialogActions.prepend(run('确认', async () => { try { await callback(); dialog.close(); } catch (error) { dialogBody.querySelector('.modal-error')?.remove(); dialogBody.append(node('p', error.message, 'modal-error')); } }, 'primary'));
   }
   function usageDetails(name, usage) {
@@ -312,15 +315,61 @@ export function createManagement({ api, hostApi, bridge, action, show, loadHost,
     });
   };
 
-  function tasks(page = 1) {
-    return load('#task-board', async area => {
-      const { items, count } = await api('GET', 'management/tasks', { state: $('#task-filter').value, search: $('#task-search').value, page });
+  const taskFilters = () => ({ state: $('#task-filter').value, search: $('#task-search').value });
+  const canBrief = row => !['running', 'applying'].includes(row.state);
+  const canPollTasks = () => !$('#tasks').hidden && !document.hidden && !document.querySelector('dialog[open]');
+  function scheduleTaskRefresh() {
+    clearTimeout(taskTimer);
+    if (canPollTasks() && (taskView?.brief_batch.running || taskView?.items.some(row => row.brief_running))) {
+      taskTimer = setTimeout(() => tasks(taskPage, true), 2000);
+    }
+  }
+  for (const panel of document.querySelectorAll('dialog')) panel.addEventListener('close', scheduleTaskRefresh);
+  document.addEventListener('visibilitychange', scheduleTaskRefresh);
+
+  function taskSelectionControls() {
+    const missing = $('#brief-missing'), selected = $('#brief-selected');
+    const count = taskView?.missing_brief_count ?? 0, running = taskView?.brief_batch.running;
+    missing.textContent = `批量总结未总结（${count}）`;
+    missing.disabled = running || !count;
+    selected.textContent = taskSelection.size ? `总结所选（${taskSelection.size}）` : '总结所选';
+    selected.disabled = running || !taskSelection.size;
+    $('#task-select-page').disabled = !taskView?.items.some(row => canBrief(row) && !taskSelection.has(row.id));
+    $('#task-clear-selection').disabled = !taskSelection.size;
+  }
+
+  async function tasks(page = taskPage, background = false) {
+    clearTimeout(taskTimer);
+    if (background && !canPollTasks()) return;
+    const request = ++taskRequest;
+    const area = $('#task-board');
+    taskPage = page;
+    if (!background) area.textContent = '正在读取…';
+    try {
+      const data = await api('GET', 'management/tasks', { ...taskFilters(), page });
+      if (request !== taskRequest || (background && !canPollTasks())) return;
+      const { items, count, brief_batch: batch } = taskView = data;
+      taskSelectionControls();
+      const status = $('#task-brief-status');
+      status.hidden = !batch.total;
+      const progress = `已完成 ${batch.completed} / ${batch.total}（失败 ${batch.failed}，跳过 ${batch.skipped}）`;
+      status.replaceChildren(node('span', batch.running ? `批量总结进行中：${progress}${batch.current_name ? ` · 当前：${batch.current_name}` : ''}` : `批量总结已结束：${progress}`, 'hint'));
+      if (batch.running) status.append(run('停止批量总结', async () => { await post('tasks', { action: 'brief_batch_cancel' }); await tasks(); }));
       area.replaceChildren();
       for (const row of items) {
         const tokens = row.usage.input_tokens + row.usage.output_tokens;
         const [, input, output, cached] = usageCells(row.usage);
         const usage = `模型 ${row.usage.requests.toLocaleString()} 次（审核 ${row.usage.review_requests.toLocaleString()} 次） · 输入 ${input} / 输出 ${output} / 缓存 ${cached} tokens${row.token_limit ? ` · 输入与输出共 ${tokens.toLocaleString()} / ${row.token_limit.toLocaleString()}（${Math.round(tokens * 100 / row.token_limit)}%）` : ''}${row.usage.cost.length ? ` · 估算费用 ${row.usage.cost.join('、')}` : ''}`;
-        const card = item(row.name, `任务 ${row.id} · 群 ${row.group} · 实例 ${row.instance || '待识别'}\n${usage}${row.active_provider_slot === 'backup' && row.active_provider_id ? `\n当前模型通道：备用 API（${row.active_provider_id}）` : ''}${row.pause_reason ? `\n暂停原因：${row.pause_reason}` : ''}${row.pause_after_operation ? '\n修复结算后暂停' : ''}`, row.state);
+        const card = item(row.name, `${row.mode === 'fast' ? '快通道 · ' : ''}任务 ${row.id} · 群 ${row.group} · 实例 ${row.instance || '待识别'}\n${usage}${row.active_provider_slot === 'backup' && row.active_provider_id ? `\n当前模型通道：备用 API（${row.active_provider_id}）` : ''}${row.pause_reason ? `\n暂停原因：${row.pause_reason}` : ''}${row.pause_after_operation ? '\n修复结算后暂停' : ''}`, row.state === 'done' && row.resolution === 'manual_close' ? '手动收尾' : row.state);
+        const heading = card.firstElementChild, check = node('input');
+        check.type = 'checkbox'; check.value = row.id; check.checked = taskSelection.has(row.id); check.disabled = !canBrief(row);
+        check.setAttribute('aria-label', `选择任务 ${row.name}`);
+        check.onchange = () => { if (check.checked) taskSelection.add(row.id); else taskSelection.delete(row.id); taskSelectionControls(); };
+        heading.classList.add('task-heading');
+        heading.prepend(check, ' ');
+        heading.after(node('p', row.brief || (row.brief_running ? '正在生成任务介绍…' : '尚未生成任务介绍'), `task-brief${row.brief ? '' : ' hint'}`));
+        if (row.brief && row.brief_running) heading.nextElementSibling.after(node('p', '正在生成任务介绍…', 'hint'));
+        if (row.brief_error) card.append(node('p', `介绍生成失败：${row.brief_error}`, 'modal-error'));
         if (row.model_retry) {
           const slotLabel = row.model_retry.slot === 'backup' ? '（备用 API）' : row.model_retry.slot === 'primary' && row.model_retry.slot_errors?.backup ? '（主备轮流重试）' : '';
           card.append(node('p', `最近模型重试${slotLabel}：${row.model_retry.error || row.model_retry.category || format(row.model_retry)}`));
@@ -337,7 +386,14 @@ export function createManagement({ api, hostApi, bridge, action, show, loadHost,
           input.onchange = () => action(input, async () => { try { await update('say', { enabled: input.checked }); } catch (error) { input.checked = !row.say_paused; throw error; } });
           say.append(node('span', '接收成员 say'), input);
           const pause = row.state === 'paused';
-          actions.append(say, run(pause ? '续接' : '暂停', () => update(pause ? 'resume' : 'pause')), button('中止', () => confirm('中止任务', row.name, () => update('stop')), 'quiet'), button('验收', () => confirm('验收任务', row.name, () => update('done'))));
+          actions.append(say, run(pause ? '续接' : '暂停', () => update(pause ? 'resume' : 'pause')), button('中止', () => confirm('中止任务', row.name, () => update('stop')), 'quiet'), button('验收', () => {
+            const choice = node('label', null, 'task-archive-choice'), archive = node('input');
+            const manual = pause || row.continuation_status === 'active';
+            archive.type = 'checkbox'; archive.checked = !manual;
+            choice.append(archive, '已验证解决，同步归档到经验知识库');
+            const note = manual ? '当前任务处于暂停或仍有未完成的多轮方案，默认按手动收尾结束，不写入经验知识库；确认已解决可勾选归档。' : '取消勾选将按手动收尾结束。';
+            confirm('验收任务', row.name, () => update('done', { archive: archive.checked }), choice, node('p', note, 'hint'));
+          }));
         }
         if (row.plan) {
           actions.append(button('查看待批准方案', () => {
@@ -351,10 +407,19 @@ export function createManagement({ api, hostApi, bridge, action, show, loadHost,
           }));
         }
         if (row.state === 'done' && row.archive_error) actions.append(run('重试归档', async () => { await update('archive'); show('归档已排队，刷新任务查看结果。'); }));
+        if (canBrief(row)) {
+          const brief = run(row.brief ? '刷新介绍' : '生成介绍', () => update('brief'));
+          brief.disabled = row.brief_running;
+          actions.append(brief);
+        }
         card.append(actions); area.append(card);
       }
       pages(area, page, count, tasks);
-    });
+    } catch (error) {
+      if (!background && request === taskRequest) area.textContent = `读取失败：${error.message}`;
+    } finally {
+      if (request === taskRequest) scheduleTaskRefresh();
+    }
   }
   function pages(area, page, count, callback) {
     if (!count) { area.append(node('p', '暂无记录。')); return; }
@@ -365,7 +430,26 @@ export function createManagement({ api, hostApi, bridge, action, show, loadHost,
     pager.append(previous, node('span', `第 ${page} / ${max} 页 · ${count} 条`), next); area.append(pager);
   }
   listen('#refresh-tasks', () => tasks());
-  $('#task-filter').onchange = $('#task-search').onchange = () => tasks();
+  $('#task-filter').onchange = $('#task-search').onchange = () => tasks(1);
+  $('#task-select-page').onclick = () => {
+    for (const row of taskView.items) if (canBrief(row)) taskSelection.add(row.id);
+    for (const check of $('#task-board').querySelectorAll('.task-heading input:not(:disabled)')) check.checked = true;
+    taskSelectionControls();
+  };
+  $('#task-clear-selection').onclick = () => {
+    taskSelection.clear();
+    for (const check of $('#task-board').querySelectorAll('.task-heading input')) check.checked = false;
+    taskSelectionControls();
+  };
+  for (const [selector, payload] of [
+    ['#brief-missing', () => ({ ...taskFilters(), mode: 'missing' })],
+    ['#brief-selected', () => ({ ids: [...taskSelection] })],
+  ]) {
+    $(selector).onclick = async event => {
+      await action(event.currentTarget, async () => { await post('tasks', { action: 'brief_batch', ...payload() }); await tasks(); });
+      taskSelectionControls();
+    };
+  }
 
   function logReader(id, mode, attachment) {
     const section = node('section', null, 'log-reader');
@@ -697,6 +781,7 @@ export function createManagement({ api, hostApi, bridge, action, show, loadHost,
   const opened = new Set();
   return { modal, usageDetails, open(hash) {
     if (hash !== '#servers') clearTimeout(serverTimer);
+    if (hash !== '#tasks') clearTimeout(taskTimer);
     if (hash === '#knowledge') {
       if (!dirty(documentEditor, documentVersion)) refreshKnowledge().catch(error => show(error.message, true));
       return;

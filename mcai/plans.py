@@ -97,6 +97,12 @@ def is_test_direct_plan(steps, dependencies, target_lists=None):
 
 def validate_checks(checks):
     for index, check in enumerate(checks):
+        if "wait_seconds" in check:
+            wait = check["wait_seconds"]
+            if check["kind"] not in ("file", "text", "nbt"):
+                raise ValueError(f"checks[{index}].wait_seconds 仅支持 file/text/nbt")
+            if type(wait) not in (int, float) or not 0 <= wait <= 30:
+                raise ValueError(f"checks[{index}].wait_seconds 须为 0 至 30 秒的数值")
         if not check.get("regex"):
             continue
         for field in (
@@ -225,7 +231,30 @@ def plan_identity(plan):
     )
 
 
+def validate_group_console_command(command, *, stop_command="stop", instance="实例ID"):
+    if (
+        not isinstance(command, str)
+        or len(command) > 1000
+        or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", command)
+    ):
+        raise ValueError("控制台命令必须为不含控制字符的单行文本，最多 1000 字")
+    cleaned = command.strip()
+    bare = cleaned.lstrip("/").lstrip().casefold()
+    if not bare:
+        raise ValueError("控制台命令不能为空")
+    verb, *arguments = bare.split()
+    custom = stop_command.strip().lstrip("/").casefold().split()
+    verb = verb.rsplit(":", 1)[-1]
+    if verb in {"stop", "restart", "end", "shutdown"} or (
+        custom and [verb, *arguments] == [custom[0].rsplit(":", 1)[-1], *custom[1:]]
+    ):
+        raise ValueError(f"停服或重启请使用 “/mcaiswitch {instance} stop|restart” 。")
+    return cleaned
+
+
 def approval_command(job):
+    if job.get("mode") == "fast":
+        return f"/mcaiapply {job['plan']['approval_code']}"
     return f"/mcaiapply {job['name']} {job['plan']['approval_code']}"
 
 

@@ -37,6 +37,8 @@ JFR 汇总按共享额度和宿主机可用内存中较小值的四分之一分�
 
 ## 跨文件扫描与冻结清理
 
+区域扫描将 0 字节 `.mca/.mcr` 计入 `empty_regions`；稳定的空文件不影响扫描完整性，快照期间有变化仍标记为部分结果。停服按过滤条件清理时跳过空文件。非空但不足 8192 字节的区域头仍报错；点检、恢复和导出仍要求完整区域头。
+
 `mc_region_scan` 通过查询CLI的 `region-scan` 启动后台扫描，逻辑 `dataset` 为 `entities/block_entities/chunks/poi/blocks`。实体与方块实体支持 `entity_type`、UUID、三维方块 `bounds`、NBT `conditions` 和 `contains_item`；现代独立实体文件存在时优先读取，避免旧区块实体副本重复计数。`dataset=blocks` 按注册名 `name`、旧数字 `legacy_id` 和三维范围筛选已存储方块，支持列表、`by_type/by_state/by_chunk/top_chunks` 计数；Java 先按范围与调色板注册名排除无关区块，Python 解码命中区块并计数。方块扫描不应用实体NBT条件或容器搜物条件。
 
 实体类型、UUID、范围及 `exists/not_exists` 条件过滤下推到Java，按流式二进制逐条处理并直接计算原始载荷 SHA-256。无 Python 侧复杂条件、无容器搜物且不冻结目标的 `by_type/by_chunk/top_chunks` 在 Java 端直接按区块汇总计数。其余 NBT 值比较条件与容器递归仍在Python执行。停服按条件清理时，Python 同样逐行消费 Java 输出，命中数超过 `max_matches` 立即结束子进程并拒绝写入。条件 `path` 中的 `*` 只展开列表／数组元素；`exists` 有任一实际路径命中即通过，`not_exists` 要求无任何路径命中，多个条件全部满足。`contains` 对字符串做子串匹配、对列表／数组做带类型元素匹配、对Compound检查字符串键是否存在。
@@ -73,7 +75,7 @@ JFR 汇总按共享额度和宿主机可用内存中较小值的四分之一分�
 
 ## 区块检查、导出与点恢复
 
-`mc_region_check`检查扇区头、负载长度、MCC存在性、重叠和可解码NBT；带全局区块`x/z`时只检查指定位置，并返回`fingerprint`。默认同时纳入同维度`region/entities/poi`的同一坐标，`include_related: false`可明确缩小到当前文件。文件存在但缺少完整8192字节区域头时只说明当前无法验证，返回文件体积、修改时间和采集变化，点修复拒绝继续；显式传入 `path` 且目标文件不存在时仍可完成点检查并返回对应空缺关联指纹，供 `region_restore` 恢复重建。在线新世界可能尚未落盘，应结合服务端状态／Probe或正常停服后复查；离线持续异常再对照完整备份。
+`mc_region_check`检查扇区头、负载长度、MCC存在性、重叠和可解码NBT；带全局区块`x/z`时只检查指定位置，并返回`fingerprint`。默认同时纳入同维度`region/entities/poi`的同一坐标，`include_related: false`可明确缩小到当前文件。检查整个文件时，0 字节返回 `valid: true, empty: true, validation: empty`，与批量扫描的空区域口径一致；非空文件缺少完整8192字节区域头时返回 `validation: unverifiable`。两者都返回文件体积、修改时间和采集变化。显式传入 `path` 且目标文件不存在时仍可完成点检查并返回对应空缺关联指纹，供 `region_restore` 恢复重建。在线新世界可能尚未落盘，应结合服务端状态／Probe或正常停服后复查；离线持续异常再对照完整备份。
 
 `mc_region_export`把指定位置的原始压缩记录、外部MCC和来源清单保存到B的`jobs/<job_id>/chunk.zip`，不会安装或修改存档。可带`backup`从同规范目录的原备份提取，备份须实际覆盖所选关联文件；目录备份覆盖其子项。清单记录源目录、维度路径、坐标、DataVersion、来源备份和采集时间，归档计算SHA-256。损坏／采集中变化的导出仍留现场但`usable: false`，不能用于恢复；二进制ZIP供B本地保存或后续操作，`mc_artifact_read/find`用于文本产物。
 

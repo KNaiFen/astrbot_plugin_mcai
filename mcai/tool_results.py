@@ -2,6 +2,8 @@
 
 import re
 
+RESULT_CHAR_LIMIT = 9_000
+
 _ESC = r"(?:\x1b|(?<!\\)\\u001[bB])"
 _ST = r"(?:\x1b\\|(?<!\\)\\u001[bB]\\\\|\x9c)"
 ANSI = re.compile(

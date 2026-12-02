@@ -28,7 +28,7 @@ MCAI 由三部分组成，可以装在同一台 Windows 电脑上，也可以分
 
 ## 下载与环境要求
 
-当前版本为 **0.22.7**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.22.7 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.7)及[更新日志](docs/usage/releases.md)。
+当前版本为 **0.22.8**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.22.8 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.8)及[更新日志](docs/usage/releases.md)。
 
 - **A 插件包**：`astrbot_plugin_mcai.zip`（也可以直接在 AstrBot 插件页填仓库地址安装）
 - **B 主机包**：`mcai_windows_host-<版本>.zip`（里面自带可选的服内诊断探针 Probe 0.6.0）
@@ -96,6 +96,9 @@ Copy-Item -LiteralPath '.\instances.example.json' -Destination '.\instances.json
   > `/mcaiserver` 或 `/mcaiserver cti`
 - **随口问一句服务器怎么了（只读问答，不改任何文件）**
   > `/mcaiask cti服现在稳不稳，刚才怎么突然掉 TPS 了？`
+- **直发单行控制台命令或轻量快通道（管理员）**
+  > `/mcaicmd cti whitelist add Steve`（已核对的单行命令直接发往控制台并回显本次输出）
+  > `/mcairun 把 cti 服最大人数改成 30 并重启`（无需起名，审核批准一次，验证通过后自动收尾）
 - **正式交办排查或日常维护（管理员发起）**
   > `/mcainew 主城卡顿 是CTI服，昨天更新模组后玩家在主城附近一走就卡`
   （也可以直接在 QQ 里**引用玩家吐槽的消息**，再发 `/mcainew 主城卡顿`。）
@@ -103,8 +106,8 @@ Copy-Item -LiteralPath '.\instances.example.json' -Destination '.\instances.json
   > `/mcaisay 主城卡顿 我叫 Steve，坐标 120 65 -300，大概 20:10 开始卡`
   （同样支持附带或引用崩溃日志、压缩包和截图。）
 - **看懂清单再点头，修好后验收归档（管理员）**
-  > AI 查清后会在群里发待批清单和短码，核对没问题发 `/mcaiapply 主城卡顿 9F2A7C` 执行；如果觉得方案要改，不用批准，直接 `/mcaisay` 说怎么改就行。
-  > 验证没问题后发 `/mcaidone 主城卡顿` 结束任务并自动整理经验笔记。
+  > AI 查清后会在群里发待批清单和短码，核对没问题发 `/mcaiapply 主城卡顿 9F2A7C` 执行（短码在本群唯一时可直接发 `/mcaiapply 9F2A7C`）；如果觉得方案要改，不用批准，直接 `/mcaisay` 说怎么改就行。
+  > 验证没问题后发 `/mcaidone 主城卡顿` 结束任务并自动整理经验笔记（仅收尾不归档可加 `不归档`）。
 
 ## 常用群指令
 
@@ -114,19 +117,21 @@ Copy-Item -LiteralPath '.\instances.example.json' -Destination '.\instances.json
 |---|---|---|
 | `/mcaiserver [实例ID]` | 群成员 | 实时查看服务器在线状态、人数和 TPS（不消耗模型） |
 | `/mcaiswitch 实例ID start\|stop\|restart\|forcestop\|forcerestart` | 管理员 | 直接开关或重启服务器（强制操作需二次确认） |
+| `/mcaicmd 实例ID 命令` | 管理员 | 直发已核对的单行 MC 命令，查看本次新增控制台输出 |
 | `/mcaiask 问题` | 管理员（可开放群成员） | 单次只读问答，自动隐藏玩家 IP、密钥等隐私 |
-| `/mcainew 任务名 [问题描述]` | 管理员 | 新建排障或运维任务，支持引用消息、附日志和截图 |
+| `/mcairun 需求描述` | 管理员 | 快速处理明确需求，需修改时批准一次，验证后自动收尾 |
+| `/mcainew 任务名 [问题描述]` | 管理员 | 深入排查和经验归档，支持引用消息、附日志和截图 |
 | `/mcaisay 任务名 内容` | 群成员 | 给正在进行的任务补充线索、日志或截图 |
 | `/mcaisaymode 任务名 true\|false` | 管理员 | 临时禁止或恢复普通群成员往这个任务里发补充 |
 | `/mcaistatus 任务名` | 群成员 | 看任务进度、用了多少 token 和估算费用 |
 | `/mcailist [页码]` | 群成员 | 看本群现在有哪些正在进行中的任务 |
 | `/mcaiplan 任务名` | 群成员 | 重新查看待批清单和短码，或看多轮维护进度 |
-| `/mcaiapply 任务名 短码` | 管理员 | 批准执行当前待批清单 |
+| `/mcaiapply [任务名] 短码` | 管理员 | 批准执行当前待批清单；短码在本群唯一时可省略任务名 |
 | `/mcaischedule list` | 群成员 | 查看定时备份和定时重启计划 |
 | `/mcaischedule pause\|resume\|delete 编号` | 管理员 | 暂停、恢复或删除定时计划 |
 | `/mcaipause 任务名` / `/mcairesume 任务名` | 管理员 | 暂停任务保存现场 / 继续排查 |
 | `/mcaistop 任务名` | 管理员 | 放弃并中止任务，释放服务器占用 |
-| `/mcaidone 任务名` | 管理员 | 验收完成，释放占用并在后台保存经验笔记 |
+| `/mcaidone 任务名 [归档\|不归档]` | 管理员 | 结束任务并释放占用；默认验收归档（暂停或未完多轮时默认仅收尾），可显式指定 `归档`／`不归档` |
 | `/mcaihelp` | 群成员 | 查看群指令帮助 |
 
 ## 更多使用文档

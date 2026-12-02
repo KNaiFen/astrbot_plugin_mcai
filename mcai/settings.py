@@ -67,7 +67,12 @@ from .review import digest
 from .runtime_rules import change_rule, rules_status
 from .storage_usage import STORAGE_TIMEOUT, a_storage
 from .tasks import SERVER_ACTIONS, can_escalate_force, occupies_instance
-from .tracing import export_cleanup, export_diagnostics
+from .tracing import (
+    diagnostic_name,
+    export_cleanup,
+    export_diagnostics,
+    export_diagnostics_separate,
+)
 
 
 def _diagnostic_time(value):
@@ -104,6 +109,49 @@ def _newest_diagnostics(items):
         ),
         reverse=True,
     )
+
+
+def filtered_tasks(store, state, search):
+    labels = {
+        "running": "运行中",
+        "applying": "执行方案中",
+        "paused": "已暂停",
+        "waiting": "等待中",
+        "stopped": "已中止",
+        "done": "已验收",
+    }
+    search = search.casefold()
+    rows = []
+    for job in store.all("task"):
+        value = job["state"]
+        if state != "all" and not (
+            occupies_instance(job) if state == "active" else value == state
+        ):
+            continue
+        label = (
+            "手动收尾"
+            if value == "done" and job.get("resolution") == "manual_close"
+            else labels[value]
+        )
+        mode = job.get("mode", "normal")
+        if (
+            search
+            in " ".join(
+                (
+                    job["name"],
+                    job["group"],
+                    job.get("instance") or "",
+                    job["id"],
+                    job.get("brief") or "",
+                    value,
+                    label,
+                    mode,
+                    "快通道" if mode == "fast" else "",
+                )
+            ).casefold()
+        ):
+            rows.append(job)
+    return sorted(rows, key=lambda job: job["created"], reverse=True)
 
 
 class Settings:
@@ -590,6 +638,8 @@ class Settings:
                                 "state",
                                 "instance",
                                 "settled_at",
+                                "brief",
+                                "resolution",
                             )
                         }
                         for item in tasks
@@ -617,16 +667,31 @@ class Settings:
         if not isinstance(include_raw_api, bool):
             raise ValueError("include_raw_api 须为布尔值")
         scope = body.get("scope", request.query.get("scope", "all"))
-        result = await asyncio.to_thread(
-            export_diagnostics,
-            self.plugin.store,
+        scope = "all" if scope in (None, "") else scope
+        if scope not in ("all", "tasks", "questions"):
+            raise ValueError("导出范围仅支持 all、tasks 或 questions")
+        task_ids = body.get("task_ids")
+        if task_ids is not None:
+            if not isinstance(task_ids, list) or any(
+                not isinstance(key, str) for key in task_ids
+            ):
+                raise ValueError("任务编号须为字符串列表")
+            task_ids = list(dict.fromkeys(task_ids))
+        store = self.plugin.store
+        options = dict(
             start=float(body.get("start", 0)),
             end=float(body["end"]) if body.get("end") is not None else None,
-            task_ids=body.get("task_ids"),
-            scope="all" if scope in (None, "") else scope,
+            task_ids=task_ids,
             include_raw_api=include_raw_api,
         )
-        return result
+        if task_ids and len(task_ids) > 1:
+            return await asyncio.to_thread(
+                export_diagnostics_separate, store, **options
+            )
+        label = diagnostic_name(store, task_ids[0]) if task_ids else None
+        return await asyncio.to_thread(
+            export_diagnostics, store, **options, scope=scope, filename_label=label
+        )
 
     async def outbox(self):
         body = await request.json()
@@ -866,25 +931,8 @@ class Settings:
         tasks, store = self.plugin.tasks, self.plugin.store
         if request.method == "GET":
             state = request.query.get("state", "active")
-            search = request.query.get("search", "").casefold()
             page = max(1, int(request.query.get("page", 1)))
-            rows = sorted(
-                store.all("task"), key=lambda job: job["created"], reverse=True
-            )
-            rows = [
-                job
-                for job in rows
-                if (
-                    state == "all"
-                    or (
-                        occupies_instance(job)
-                        if state == "active"
-                        else job["state"] == state
-                    )
-                )
-                and search
-                in f"{job['name']} {job['group']} {job.get('instance') or ''} {job['id']}".casefold()
-            ]
+            rows = filtered_tasks(store, state, request.query.get("search", ""))
             result = []
             prices = parse_prices(self.plugin.config.get("model_prices", []))
             for job in rows[(page - 1) * 30 : page * 30]:
@@ -913,23 +961,68 @@ class Settings:
                                 "archive_error",
                                 "archive_state",
                                 "pause_after_operation",
+                                "brief",
+                                "brief_updated_at",
+                                "brief_error",
+                                "resolution",
                             )
                         },
                         "plan": {"text": plan_text(plan), "code": plan["approval_code"]}
                         if plan
                         else None,
+                        "mode": job.get("mode", "normal"),
                         "continuation": approved["snapshot"]["plan"].get("continuation")
                         if approved
                         else None,
                         "continuation_status": approved["status"] if approved else None,
+                        "brief_running": job["id"] in tasks.brief_workers,
                         "usage": task_usage(store, job["id"], prices),
                         "token_limit": tasks.task_token_limit
                         * (1 + job.get("token_limit_renewals", 0)),
                     }
                 )
-            return {"items": result, "count": len(rows)}
+            return {
+                "items": result,
+                "count": len(rows),
+                "brief_batch": tasks.brief_batch,
+                "missing_brief_count": sum(
+                    not job.get("brief") and job["state"] not in ("running", "applying")
+                    for job in rows
+                ),
+            }
         body = await request.json()
-        key, action = body["id"], body["action"]
+        action = body["action"]
+        if action == "brief_batch_cancel":
+            return {"batch": await tasks.cancel_brief_batch()}
+        if action == "brief_batch":
+            async with tasks.create_lock:
+                if body.get("mode") == "missing":
+                    state, search = body.get("state", "active"), body.get("search", "")
+                    if not isinstance(state, str) or not isinstance(search, str):
+                        raise ValueError("任务状态和搜索词须为字符串")
+                    ids = [
+                        job["id"]
+                        for job in filtered_tasks(store, state, search)
+                        if not job.get("brief")
+                        and job["state"] not in ("running", "applying")
+                    ]
+                    only_missing = True
+                else:
+                    ids, only_missing = body.get("ids"), body.get("only_missing", False)
+                    if (
+                        not isinstance(ids, list)
+                        or not ids
+                        or any(
+                            not isinstance(key, str) or not key.strip() for key in ids
+                        )
+                    ):
+                        raise ValueError("请选择任务，编号须为非空字符串列表")
+                    if not isinstance(only_missing, bool):
+                        raise ValueError("only_missing 须为布尔值")
+                return tasks.start_brief_batch(
+                    list(dict.fromkeys(ids)), force=not only_missing, sender=sender
+                )
+        key = body["id"]
         if action in ("approve", "resume"):
             existing = tasks.jobs.get(key)
             if existing and (
@@ -944,11 +1037,21 @@ class Settings:
                 await tasks.wait_worker_idle(existing)
         async with tasks.create_lock:
             job = tasks.jobs.get(key)
+            if action == "brief":
+                job = job or store.get("task", key)
+                if job is None:
+                    raise ValueError("所选任务不存在")
+                if job["state"] in ("running", "applying"):
+                    raise ValueError(
+                        "任务正在排查或执行，请等待任务暂停或结束后再生成介绍"
+                    )
+                return {"queued": tasks.brief_later(job, force=True), "running": True}
             if action == "archive":
                 job = job or next(store.task_records(selected=[key]), None)
                 if (
                     not job
                     or job["state"] != "done"
+                    or job.get("resolution", "resolved") != "resolved"
                     or not job.get("archive_error")
                     or job.get("archive_state") not in ("pending", "ready")
                     or job.get("cancel_pending")
@@ -992,7 +1095,14 @@ class Settings:
             elif action == "resume":
                 tasks.resume(job)
             else:
-                tasks.stop(job, done=action == "done")
+                archive = body.get("archive")
+                if (
+                    action == "done"
+                    and "archive" in body
+                    and not isinstance(archive, bool)
+                ):
+                    raise ValueError("archive 须为布尔值")
+                tasks.stop(job, done=action == "done", archive=archive)
             return {
                 "state": job["state"],
                 "pause_after_operation": job.get("pause_after_operation", False),

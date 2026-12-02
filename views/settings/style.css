@@ -307,6 +307,11 @@ dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .data-item p { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .data-actions { margin: 4px 0 0; }
 .data-actions .switch-row { padding: 4px 8px; min-height: 36px; }
+.task-heading > input { margin: 0 4px 0 0; }
+.task-archive-choice { display: flex; align-items: baseline; gap: 8px; }
+.data-item p.task-brief:not(.hint) { color: inherit; }
+.task-brief, #task-brief-status, #diagnostics-result { overflow-wrap: anywhere; }
+.diag-brief { display: block; white-space: normal; }
 .info-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px 16px; color: var(--muted); overflow-wrap: anywhere; }
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; font-weight: 600; }
 .badge.danger { background: var(--danger-soft); color: var(--danger); }

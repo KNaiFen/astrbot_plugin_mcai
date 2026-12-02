@@ -128,7 +128,7 @@ GUIDANCE = {
     '\n端口检查：mc_verify {"checks":[{"kind":"tcp","port":25565}]}',
     "mc_query": "内存趋势用diagnostics memory-trend，按next_call静默续读。堆转储先用process或jvm核对PID与诊断盘空间，"
     "取得明确同意后用heap-dump --admin-feedback-id，顶层evidence_ids引用已结算诊断结果供审核。",
-    "mc_console_send": "commands即使只有一条也用数组。已验证隔离试服的整批白名单只读命令免审，其余独立审核；status=sent只确认已发送，"
+    "mc_console_send": "commands即使只有一条也用数组。已验证测试目标（独立测试服或隔离试服）的整批白名单只读命令免审，其余独立审核；status=sent只确认已发送，"
     "沿返回next_call读取实际输出，不能据此宣称命令效果已达成。修改、启停与保存提交mc_propose。",
     "mc_console_read": "session_id和cursor取本次真实返回值。pending_reads可能同时含多条长行和下一事件页；"
     "完整页需逐项续读，单条长行读完不等于整页读完。当前决定证据足够即可推进。",

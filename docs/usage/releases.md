@@ -1,4 +1,15 @@
-# 0.22.7 发布说明
+# 0.22.8 发布说明
+
+0.22.8 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次改动同时涉及 **A 端（AstrBot 插件）** 与 **B 端（Windows 主机及 Java 存档辅助程序 `WorldTool`）**，请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B；已有托管窗口若已升级至 0.22.3–0.22.7 无需重启，随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同，已安装同构建的服无需替换 Probe JAR。升级不会自动覆盖已有运行时规则，建议升级后在「MCAI 设置 → 运行时规则」对比并按需合并新版 `AGENTS.md` 与 `REVIEW_AGENTS.md`（见[运行时规则](configuration.md#运行时规则)）。下载及校验见 [GitHub Release v0.22.8](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.8)。
+
+| 模块 | 主要更新与修复（`0cb52ad..8002825`） |
+|---|---|
+| 群内三层命令入口与极简短码批准 | 新增管理员直发单行 MC 控制台命令 `/mcaicmd 实例ID 命令`（不经 AI 审核、拦截停服与重启类命令、实例忙碌时拒绝，自适应静默窗口同步回显本次新增输出并过滤回显、折叠重复行）；新增轻量运维快通道 `/mcairun 需求描述`（自动分配 `r1`、`r2` 等短名，支持引用消息与群附件，与普通任务共享静态提示词前缀和推理强度，核实无须改动或单批提案验证覆盖核心目标后自动收尾、释放实例并生成简介且不写入经验库，遇追问／失败／暂停保留现场）；`/mcaiapply` 支持本群唯一短码直接发送 `/mcaiapply 短码` 省略任务名（重码时要求带任务名），同步优化快通道指引与 `/mcaisay` 尾部提示去重，详见[任务、批准与停止](operations.md#任务批准与停止) |
+| 手动收尾区分、任务简介与多选独立导出 | `/mcaidone 任务名 [归档\|不归档]` 与任务看板验收弹窗区分「验收并归档」与「仅手动收尾」（暂停或有未完成多轮方案时默认仅收尾不写入经验库）；新增任务简短介绍（自动生成、看板展示／搜索及单条与批量总结），修复 Responses API 分段正文提取（过滤 `think` 思考块）并在简介中完整传递执行动作、验证通过／失败计数、最终结论与 `auto_closed` 自动收尾标识；「诊断导出」多选任务或问答改为逐项生成独立 ZIP 并可分别下载，详见[导出一次完整交互](operations.md#导出一次完整交互) |
+| 存档空区域口径、校验稳定性与启停回执 | `WorldTool` 批量扫描与单文件 `mc_region_check` 统一将稳定 0 字节 `.mca`/`.mcr` 识别为空区域（单检返回 `valid=true, empty=true, validation="empty"`，并发写入期间不误判为空，非空截断文件头仍报 `unverifiable`，点检查与点恢复拒绝边界不变）；修复陈旧后台作业唤醒、多行与 CRLF 文本校验假失败并提速开局实例选择；完善整合包停服超时／旧 Java 滞留下的 `force_stop` 合并提案规则；`/mcaiswitch` 的 `start`、`restart`、`forcerestart` 群回执改为明确提示“已拉起启动器（尚未确认 MC 开服就绪，请用 `/mcaiserver` 或日志核对）”，详见[直接启停正式服](operations.md#直接启停正式服) |
+| 群内、CLI 与工具帮助及文档全量对齐 | 补全群内 `/mcaihelp`（覆盖全部 18 条群命令、`/mcairun` 短名与引用、`/mcaicmd` 回显说明、`/mcaidone [归档\|不归档]` 与 `/mcaiswitch` 服务端口径）及 `/mcaidone` 缺参用法；补齐 B 端 `mcai --help` 全部子命令说明与 `mcai query` 中 `diagnostics chunk-jfr`、`region-check` 帮助；更新 `mc_console_send` 独立测试服免审说明并同步 `README.md`、[首次部署](install.md)与使用／设计文档 |
+
+## 0.22.7 发布说明
 
 0.22.7 继续使用 `mcai-9`，并将 A 端最低支持的 AstrBot 版本升级为 **v4.30.0**（不再兼容 v4.29.x）。本次运行时变更仅涉及 A 端（AstrBot 插件），若 B 端、托管窗口与 Probe 0.6.0 已升级至 0.22.3–0.22.6，请先将 AstrBot 更新至 v4.30.0+ 再更新 A 端插件，无需重启 B 端、托管窗口或替换 Probe JAR；从 0.22.2 或更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。随 B 包提供的 Probe 0.6.0 构建与 0.22.3 相同。下载及校验见 [GitHub Release v0.22.7](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.7)。
 

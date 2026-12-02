@@ -317,7 +317,17 @@
       </section>
       <section id="tasks" class="settings-section" aria-labelledby="tasks-title">
         <header class="section-heading"><h2 id="tasks-title">任务看板</h2><p>沿用 Tasks 状态机；批准仍要求独立 AI 审核通过的当前短码。</p></header>
-        <div class="panel"><div class="toolbar"><select id="task-filter"><option value="active">活动任务</option><option value="all">全部历史</option><option value="waiting">等待中</option><option value="paused">已暂停</option><option value="done">已验收</option><option value="stopped">已中止</option></select><input id="task-search" placeholder="按任务名、群号或实例筛选"><button id="refresh-tasks" type="button" class="secondary">刷新</button></div><div id="task-board" class="data-list"></div></div>
+        <div class="panel">
+          <div class="toolbar"><select id="task-filter"><option value="active">活动任务</option><option value="all">全部历史</option><option value="waiting">等待中</option><option value="paused">已暂停</option><option value="done">已结束</option><option value="stopped">已中止</option></select><input id="task-search" placeholder="按任务名、简介、状态、群号或实例筛选"><button id="refresh-tasks" type="button" class="secondary">刷新</button></div>
+          <div class="data-actions">
+            <button id="brief-missing" type="button" class="secondary" disabled>批量总结未总结</button>
+            <button id="brief-selected" type="button" class="secondary" disabled>总结所选</button>
+            <button id="task-select-page" type="button" class="quiet" disabled>全选当前页</button>
+            <button id="task-clear-selection" type="button" class="quiet" disabled>清空已选</button>
+          </div>
+          <div id="task-brief-status" class="data-actions" aria-live="polite" hidden></div>
+          <div id="task-board" class="data-list"></div>
+        </div>
       </section>
       <section id="incidents" class="settings-section" aria-labelledby="incidents-title">
         <header class="section-heading">
@@ -555,6 +565,7 @@
             <button id="export-diagnostics" type="button">导出 ZIP</button>
           </div>
           <p id="diagnostics-result" class="hint" role="status"></p>
+          <div id="diagnostics-downloads" class="data-list"></div>
         </div>
         <dialog id="discard-outbox-dialog" aria-labelledby="discard-outbox-title">
           <form method="dialog">

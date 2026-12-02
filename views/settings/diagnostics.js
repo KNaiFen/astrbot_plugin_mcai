@@ -2,6 +2,8 @@ import { node } from './controls.js';
 
 const categories = { tasks: '排障任务', questions: '只读问答' };
 const rangeError = '开始时间不能晚于结束时间';
+const taskStatus = (row, states) => row.state === 'done' && row.resolution === 'manual_close'
+  ? '手动收尾' : states[row.state] ?? row.state ?? '状态未知';
 
 function timestamp(value, precise, end = false) {
   if (!value) return null;
@@ -66,7 +68,7 @@ export function createDiagnosticsState(storageStates) {
         }
         if (!words.length) return true;
         const fields = [row.name, row.id, row.group];
-        if (scope === 'tasks') fields.push(row.instance, row.state, storageStates[row.state]);
+        if (scope === 'tasks') fields.push(row.instance, row.state, taskStatus(row, storageStates), row.brief);
         const text = fields.join(' ').toLowerCase();
         return words.every(word => text.includes(word));
       })]));
@@ -139,6 +141,7 @@ export function setupDiagnostics(storageStates) {
       hint = state.clipSelected && active
         ? `将导出已勾选的 ${description}，并按所设时间范围截取日志事件。`
         : `将导出已勾选的 ${description}的完整日志。`;
+      if (size > 1) hint += `将分别生成 ${size} 个独立 ZIP 包。`;
     } else if (state.scope === 'all') {
       hint = `未勾选具体项：将导出全部排障任务、只读问答及全局无任务日志（${time}）。`;
     } else {
@@ -191,14 +194,16 @@ export function setupDiagnostics(storageStates) {
         checkbox.onchange = () => { state.select(row.id, checkbox.checked); renderSelection(visible[scope]); };
         const info = node('span'), title = node('span', null, 'diag-item-title');
         title.append(node('span', row.name || '未命名'));
-        if (scope === 'tasks') title.append(node('span', storageStates[row.state] ?? row.state ?? '状态未知', 'badge'));
+        if (scope === 'tasks') title.append(node('span', taskStatus(row, storageStates), 'badge'));
         const time = Number.isFinite(row.created) ? new Date(row.created * 1000).toLocaleString() : '时间未知';
         const instance = scope === 'tasks' ? ` · 实例 ${row.instance || '待识别'}` : '';
         const meta = node('span', `${time} · 群 ${row.group ?? '未知'}${instance} · `, 'hint diag-item-meta');
         const id = node('span', scope === 'tasks' ? row.id.slice(0, 8) : row.id);
         id.title = row.id;
         meta.append(id);
-        info.append(title, meta);
+        info.append(title);
+        if (scope === 'tasks' && row.brief) info.append(node('span', row.brief, 'task-brief diag-brief'));
+        info.append(meta);
         item.append(checkbox, info);
         rows.append(item);
       }
