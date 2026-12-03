@@ -357,10 +357,11 @@ export function createManagement({ api, hostApi, bridge, action, show, loadHost,
       if (batch.running) status.append(run('停止批量总结', async () => { await post('tasks', { action: 'brief_batch_cancel' }); await tasks(); }));
       area.replaceChildren();
       for (const row of items) {
+        const wakeup = row.state === 'waiting' ? row.wakeup : null;
         const tokens = row.usage.input_tokens + row.usage.output_tokens;
         const [, input, output, cached] = usageCells(row.usage);
         const usage = `模型 ${row.usage.requests.toLocaleString()} 次（审核 ${row.usage.review_requests.toLocaleString()} 次） · 输入 ${input} / 输出 ${output} / 缓存 ${cached} tokens${row.token_limit ? ` · 输入与输出共 ${tokens.toLocaleString()} / ${row.token_limit.toLocaleString()}（${Math.round(tokens * 100 / row.token_limit)}%）` : ''}${row.usage.cost.length ? ` · 估算费用 ${row.usage.cost.join('、')}` : ''}`;
-        const card = item(row.name, `${row.mode === 'fast' ? '快通道 · ' : ''}任务 ${row.id} · 群 ${row.group} · 实例 ${row.instance || '待识别'}\n${usage}${row.active_provider_slot === 'backup' && row.active_provider_id ? `\n当前模型通道：备用 API（${row.active_provider_id}）` : ''}${row.pause_reason ? `\n暂停原因：${row.pause_reason}` : ''}${row.pause_after_operation ? '\n修复结算后暂停' : ''}`, row.state === 'done' && row.resolution === 'manual_close' ? '手动收尾' : row.state);
+        const card = item(row.name, `${row.mode === 'fast' ? '快通道 · ' : ''}任务 ${row.id} · 群 ${row.group} · 实例 ${row.instance || '待识别'}\n${usage}${row.active_provider_slot === 'backup' && row.active_provider_id ? `\n当前模型通道：备用 API（${row.active_provider_id}）` : ''}${row.pause_reason ? `\n暂停原因：${row.pause_reason}` : ''}${row.pause_after_operation ? '\n修复结算后暂停' : ''}`, wakeup ? '待唤醒' : row.state === 'done' && row.resolution === 'manual_close' ? '手动收尾' : row.state);
         const heading = card.firstElementChild, check = node('input');
         check.type = 'checkbox'; check.value = row.id; check.checked = taskSelection.has(row.id); check.disabled = !canBrief(row);
         check.setAttribute('aria-label', `选择任务 ${row.name}`);
@@ -375,12 +376,14 @@ export function createManagement({ api, hostApi, bridge, action, show, loadHost,
           card.append(node('p', `最近模型重试${slotLabel}：${row.model_retry.error || row.model_retry.category || format(row.model_retry)}`));
         }
         if (row.archive_error) card.append(node('p', `归档错误：${row.archive_error}`, 'modal-error'));
+        if (wakeup) card.append(node('p', `定时唤醒：${wakeup.scheduled_local}（A 端本地时间）\n原因：${wakeup.reason}\n连续自动唤醒：${row.wakeup_streak} / ${row.max_auto_wakeups}`));
         if (row.continuation) card.append(node('p', `多轮授权 ${row.continuation_status}${row.continuation.planned_stages?.length ? `\n后续规划：${row.continuation.planned_stages.join('；')}` : ''}\n范围：${row.continuation.scope}\n完成条件：${row.continuation.completion}`));
         if (row.cancel_pending) card.append(node('p', '正在结算取消；实例仍被占用。'));
         const actions = node('div', null, 'data-actions');
         const update = async (action, data = {}) => { const result = await post('tasks', { id: row.id, action, ...data }); await tasks(page); return result; };
         if (row.usage.requests) actions.append(button('用量明细', () => usageDetails(row.name, row.usage)));
         if (!row.cancel_pending && !['done', 'stopped'].includes(row.state)) {
+          if (wakeup) actions.append(run('立即唤醒', () => update('wake_now')));
           const say = node('label', null, 'switch-row');
           const input = node('input', null, 'switch'); input.type = 'checkbox'; input.checked = !row.say_paused; input.setAttribute('role', 'switch');
           input.onchange = () => action(input, async () => { try { await update('say', { enabled: input.checked }); } catch (error) { input.checked = !row.say_paused; throw error; } });

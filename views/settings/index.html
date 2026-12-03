@@ -208,6 +208,9 @@
             <h3 id="model-usage-title">模型用量与费用保护</h3>
             <div class="setting-group">
               <label>单任务 token 上限（0 不限）<input type="number" name="task_token_limit" min="0" step="1" value="0"></label>
+              <label>单次定时唤醒最长等待（分钟）<input type="number" name="task_max_wakeup_minutes" min="1" max="10080" step="1" value="1440" required></label>
+              <label>连续自动唤醒次数上限<input type="number" name="task_max_auto_wakeups" min="0" max="100" step="1" value="6" required></label>
+              <p class="hint">次数设为 0 禁用新预约。管理员补充、批准、续接或立即唤醒后重新计数。</p>
               <label>连续 API 失败后暂停（分钟，0 关闭）<input type="number" name="model_failure_pause_minutes" min="0" step="1" value="0"></label>
               <label>每百万 token 单价<textarea name="model_prices" rows="2" placeholder="每行一项：提供商ID=CNY:2:8:0.2"></textarea></label>
               <p class="hint">单价单位是每百万（1M）tokens，用量单位是 tokens。单价仅用于估算费用；单任务上限按输入 + 输出 tokens 计算。</p>
@@ -248,6 +251,8 @@
               <label>故障通知群<textarea name="incident_routes" rows="2" placeholder="默认通配示例：*=onebot:GroupMessage:123456（精确实例优先）"></textarea></label>
               <p class="hint">每行指定一个实例及通知群。具体实例优先，未单独绑定的实例使用 * 默认通配；留空不发通知。</p>
               <label>B 失联告警分钟数<input type="number" name="host_offline_alert_minutes" min="1" step="1" value="3" required></label>
+              <label>B 失联通知群<input type="text" name="host_offline_route" hidden></label>
+              <p class="hint">可单独配置。留空时优先发往 * 默认通配群，其次发往所有故障通知群。</p>
             </div>
             <div class="panel-footer">
               <div class="actions"><button type="submit">保存 A 设置</button></div>

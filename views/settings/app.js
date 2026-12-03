@@ -201,24 +201,26 @@ function field(container, label, value, key, placeholder = '') {
   input.value = value ?? ''; input.dataset.key = key; wrapper.append(input); container.append(wrapper); return input;
 }
 const instanceAlerts = {
-  alert_window: ['托管窗口掉线告警', true],
+  alert_window: ['托管窗口掉线告警（停服后关闭窗口不报）', false],
   alert_window_minutes: ['窗口连续掉线分钟数', 3],
-  alert_disk: ['磁盘空间告警', true],
+  alert_disk: ['磁盘空间告警', false],
   alert_disk_gib: ['磁盘剩余阈值（GiB）', 10],
   alert_performance: ['Probe 性能告警', false],
-  alert_mspt: ['瓶颈 MSPT 阈值（毫秒）', 50],
+  alert_mspt: ['瓶颈 MSPT 阈值（毫秒）', 66],
   alert_performance_minutes: ['性能持续偏低分钟数', 3],
 };
+const instanceIncidents = {
+  incident_exit: ['Java 意外退出留证与通知', true],
+  incident_restart: ['连续启动失败留证与通知', true],
+  incident_unresponsive: ['主线程无响应探测与通知', true],
+  unresponsive_interval_seconds: ['探测间隔（秒）', 30, 5, 600],
+  unresponsive_timeout_seconds: ['单次超时（秒）', 10, 1, 60],
+  unresponsive_threshold: ['连续超时次数', 3, 1, 20],
+};
+const instanceMonitoring = { ...instanceIncidents, ...instanceAlerts };
 const newInstanceDefaults = {
-  stop_timeout: 180,
-  incident_watch: true,
-  alert_window: false,
-  alert_window_minutes: 3,
-  alert_disk: false,
-  alert_disk_gib: 10,
-  alert_performance: false,
-  alert_mspt: 66,
-  alert_performance_minutes: 3,
+  stop_timeout: 120,
+  ...Object.fromEntries(Object.entries(instanceMonitoring).map(([key, [, value]]) => [key, value])),
 };
 function instance(name = '', config = {}, state = {}) {
   const isNew = !name;
@@ -253,7 +255,7 @@ function instance(name = '', config = {}, state = {}) {
   for (const [key, label, placeholder] of [
     ['java_path', '实例 Java 路径（可选）', '留空继承系统环境'],
     ['encoding', 'BAT 编码（默认 auto）', 'auto'],
-    ['stop_timeout', '停服超时秒（留空默认 120）', '120'],
+    ['stop_timeout', `停服超时秒（留空默认 ${newInstanceDefaults.stop_timeout}）`, String(newInstanceDefaults.stop_timeout)],
     ['stop_command', 'MC 停服命令（默认 stop）', 'stop'],
     ['restart_prompt', '自动重启提示（默认约定提示）', '留空使用默认提示'],
   ]) field(startupGroup, label, effective[key], key, placeholder);
@@ -262,26 +264,38 @@ function instance(name = '', config = {}, state = {}) {
   const trialGroup = node('div', null, 'setting-group');
   const paths = document.createElement('label'); paths.append('试服复制清单（每行一个相对路径）');
   const list = document.createElement('textarea'); list.dataset.key = 'test_copy_paths'; list.value = (effective.test_copy_paths ?? []).join('\n'); paths.append(list);
-  const watch = document.createElement('label'); watch.className = 'toggle';
-  const toggle = document.createElement('input'); toggle.type = 'checkbox'; toggle.dataset.key = 'incident_watch'; toggle.checked = effective.incident_watch ?? false; watch.append(toggle, '主动保留故障现场');
   const test = node('label', null, 'toggle');
   const isTest = document.createElement('input'); isTest.type = 'checkbox'; isTest.dataset.key = 'is_test'; isTest.checked = effective.is_test === true;
   isTest.addEventListener('change', () => { testBadge.hidden = !isTest.checked; });
   test.append(isTest, '独立测试服：放宽 AI 操作权限，修改时不自动备份');
-  trialGroup.append(test, paths, watch);
+  trialGroup.append(test, paths);
   body.append(trialGroup);
   body.append(node('h4', '健康告警', 'group-title'));
   const alerts = node('div', null, 'setting-group');
-  for (const [key, [label, initial]] of Object.entries(instanceAlerts)) {
-    const current = effective[key] ?? initial;
-    const input = field(alerts, label, current, key);
+  const pingFields = [];
+  const timing = node('p', '', 'hint');
+  const updateTiming = () => {
+    const [interval, timeout, threshold] = pingFields.map(input => Number(input.value || instanceIncidents[input.dataset.key][1]));
+    timing.textContent = timeout > interval ? '单次超时不能超过探测间隔。' : `约卡死 ${(threshold - 1) * interval + timeout}–${threshold * interval + timeout} 秒触发`;
+  };
+  for (const [key, [label, initial, min, max]] of Object.entries(instanceMonitoring)) {
+    const legacy = key.startsWith('incident_') ? config.incident_watch : undefined;
+    const current = config[key] ?? legacy ?? initial;
+    const input = field(key in instanceIncidents ? trialGroup : alerts, label, current, key);
     if (typeof initial === 'boolean') {
       input.type = 'checkbox'; input.checked = current;
       input.parentElement.className = 'toggle'; input.parentElement.prepend(input);
     } else {
-      input.type = 'number'; input.step = 'any';
+      input.type = 'number'; input.step = min ? '1' : 'any';
+      if (min) {
+        input.min = min; input.max = max;
+        input.oninput = updateTiming;
+        pingFields.push(input);
+      }
     }
   }
+  trialGroup.append(timing);
+  updateTiming();
   body.append(alerts);
   instanceBody.append(advanced);
   card.append(instanceBody);
@@ -317,8 +331,8 @@ document.querySelector('#save-instances').onclick = function () {
         const key = input.dataset.key;
         if (!key) continue;
         if (key === 'name') name = input.value.trim();
-        else if (key === 'incident_watch' || key === 'is_test') { if (input.checked) config[key] = true; }
-        else if (key in instanceAlerts) config[key] = input.type === 'checkbox' ? input.checked : Number(input.value || (card.dataset.isNew && key in newInstanceDefaults ? newInstanceDefaults[key] : instanceAlerts[key][1]));
+        else if (key === 'is_test') { if (input.checked) config[key] = true; }
+        else if (key in instanceMonitoring) config[key] = input.type === 'checkbox' ? input.checked : Number(input.value || newInstanceDefaults[key]);
         else if (key === 'test_copy_paths') { if (input.value.trim()) config[key] = input.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean); }
         else if (input.value.trim()) config[key] = input.type === 'number' ? Number(input.value) : input.value;
       }

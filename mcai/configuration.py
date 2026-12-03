@@ -19,13 +19,24 @@ RESTART_PROMPT = "Start server in 10 seconds. Press ctrl+c to stop right now."
 WRITE_LOCK = Lock()
 DEFAULT_INCIDENT_RESTART_WINDOW = 120
 DEFAULT_INCIDENT_CAPACITY = 256
+INCIDENT_SWITCHES = {
+    "exit": "incident_exit",
+    "restart": "incident_restart",
+    "unresponsive": "incident_unresponsive",
+}
+INCIDENT_DEFAULTS = {
+    **dict.fromkeys(INCIDENT_SWITCHES.values(), True),
+    "unresponsive_interval_seconds": 30,
+    "unresponsive_timeout_seconds": 10,
+    "unresponsive_threshold": 3,
+}
 ALERT_DEFAULTS = {
-    "alert_window": True,
+    "alert_window": False,
     "alert_window_minutes": 3,
-    "alert_disk": True,
+    "alert_disk": False,
     "alert_disk_gib": 10,
     "alert_performance": False,
-    "alert_mspt": 50,
+    "alert_mspt": 66,
     "alert_performance_minutes": 3,
 }
 
@@ -162,6 +173,28 @@ def incident_routes(values, allowed):
     return routes
 
 
+def host_offline_route(value, allowed):
+    value = value.strip()
+    if not value:
+        return ""
+    match = re.fullmatch(r"[^:\s=]+:GroupMessage:(\d+)", value)
+    if not match:
+        raise ValueError("B 失联通知群须按 平台ID:GroupMessage:群号 配置")
+    groups = allowed_group_ids(allowed)
+    if groups and match[1] not in groups:
+        raise ValueError("B 失联通知目标必须在允许群号中")
+    return value
+
+
+def incident_settings(config):
+    settings = INCIDENT_DEFAULTS.copy()
+    if "incident_watch" in config:
+        settings.update(
+            dict.fromkeys(INCIDENT_SWITCHES.values(), config["incident_watch"])
+        )
+    return {key: config.get(key, default) for key, default in settings.items()}
+
+
 LEGACY_TEST_FIELDS = {"test_address", "test_port"}
 
 
@@ -202,6 +235,7 @@ def normalize_instances(values, base, shell):
             "test_copy_paths",
             "incident_watch",
             "is_test",
+            *INCIDENT_DEFAULTS,
             *ALERT_DEFAULTS,
         }
         if set(value) - allowed:
@@ -225,6 +259,25 @@ def normalize_instances(values, base, shell):
             raise ValueError("stop_timeout 必须是秒数")
         if type(value.get("incident_watch", False)) is not bool:
             raise ValueError("incident_watch 必须是布尔值")
+        monitoring = incident_settings(value)
+        for key in INCIDENT_SWITCHES.values():
+            if type(monitoring[key]) is not bool:
+                raise ValueError(f"{name}：{key} 必须是布尔值")
+        for key, minimum, maximum in (
+            ("unresponsive_interval_seconds", 5, 600),
+            ("unresponsive_timeout_seconds", 1, 60),
+            ("unresponsive_threshold", 1, 20),
+        ):
+            if (
+                type(monitoring[key]) is not int
+                or not minimum <= monitoring[key] <= maximum
+            ):
+                raise ValueError(f"{name}：{key} 必须是 {minimum}–{maximum} 的整数")
+        if (
+            monitoring["unresponsive_timeout_seconds"]
+            > monitoring["unresponsive_interval_seconds"]
+        ):
+            raise ValueError(f"{name}：单次探测超时不能超过探测间隔")
         if type(value.get("is_test", False)) is not bool:
             raise ValueError(f"{name}：is_test 必须是布尔值")
         for key, default in ALERT_DEFAULTS.items():

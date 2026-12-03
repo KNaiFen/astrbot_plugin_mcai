@@ -107,6 +107,7 @@ from .review import (
     validate_diagnostic_console_commands,
     validate_test_console_commands,
 )
+from .tasks import WakeupTimeError, format_local_time
 from .tool_arguments import argument_error, arguments_for, model_continuations
 from .tool_help import resolved_query, tool_catalog, tool_help
 from .tool_results import (
@@ -132,6 +133,7 @@ PROMPT = (
 - 测试目标包括独立测试服（仍用 environment=production 指任务绑定实例）和当前任务隔离副本（environment=test）。已核实 Java 在线可直接发送安全单行 MC 命令；其余命令仍独立审核。启停使用结构化步骤。
 - 测试服纯结构化白名单和已核实的启动依赖允许直通，其余测试服修改及单独一步 `prepare_test`（勿与 `start`/`verify` 混在同一正式服提案，建好后用 `mc_test_server` 开窗并以 `environment=test` 启停操作）在独立审核通过后自动入队。定时、复制正式服世界、多轮与正式服变更按原流程；测试服改文件先停服，不自动备份。以工具返回 queued 或 awaiting_approval 判断下一步。
 - 在授权范围内自主判断并继续推进，不频繁停下来请示或说教；有风险提醒清楚后果一次即可，管理员拍板继续或豁免测试时记录并执行。管理员中途追问时先按边界答清，能继续主线就做完再收口；普通成员插话仅作待核实线索，不打断主线反问。
+- 静待复查、等待耗时后台采样或预约 A 端本地时刻时，用 mc_sleep 挂起并在醒来后核对现场，避免重复轮询。每日或每周固定维护用 mc_propose 提交 schedule。
 
 【群内沟通与通道纪律】
 向群里发进度或最终答复时，像稳重、经验扎实的老运维在群里沟通：语言简短直白、先说结论再补一两条关键依据和下一步，首次提到新查出的方块、模组或坐标先简要交代出处。
@@ -259,6 +261,7 @@ BRIEF_TOOL_LABELS = {
     "mc_plan_finish": "结束多轮方案",
     "mc_say": "群内回复/提问",
     "mc_pause": "主动暂停任务",
+    "mc_sleep": "预约定时唤醒",
 }
 BRIEF_QUERY_LABELS = {
     "files": "查文件",
@@ -343,6 +346,11 @@ def brief_history_digest(history):
             elif name == "mc_pause":
                 if reason := str(args.get("reason") or "").strip():
                     agent_events.append({"event": "主动暂停", "reason": reason[:220]})
+            elif name == "mc_sleep":
+                if reason := str(args.get("reason") or "").strip():
+                    agent_events.append(
+                        {"event": "预约定时唤醒", "reason": reason[:220]}
+                    )
             elif name == "mc_console_send":
                 commands = [
                     str(cmd)[:80]
@@ -867,6 +875,7 @@ class AstrBotAgent:
             else None
         )
         say_queued = False
+        wakeup_scheduled = False
         claimed = set()
 
         def effective_system_for(rt):
@@ -1103,6 +1112,7 @@ class AstrBotAgent:
                 if row["name"] in (
                     "mc_say",
                     "mc_pause",
+                    "mc_sleep",
                     "mc_tools",
                     "mc_select_instance",
                 ):
@@ -1159,7 +1169,13 @@ class AstrBotAgent:
             if (
                 job["stop_requested"]
                 or job["state"] == "paused"
-                or job["state"] == "waiting"
+                or (
+                    job["state"] == "waiting"
+                    and not (
+                        name == "mc_sleep"
+                        and (job.get("wakeup") or {}).get("id") == record["id"]
+                    )
+                )
             ) and not submitted:
                 result = {
                     "not_executed": True,
@@ -1210,6 +1226,17 @@ class AstrBotAgent:
                         arguments_for(name, clean_arguments(arguments), internal=True),
                     )
                     track(result, record)
+                except WakeupTimeError as exc:
+                    result = {
+                        "not_executed": True,
+                        "error_code": "invalid_arguments",
+                        "execution_state": "not_executed",
+                        "path": [
+                            "at" if arguments["mode"] == "at" else "delay_minutes"
+                        ],
+                        "reason": str(exc),
+                        "error_details": {"now_local": exc.now_local},
+                    }
                 except QueryError as exc:
                     result = {
                         "not_executed": True,
@@ -1258,6 +1285,10 @@ class AstrBotAgent:
                         result["reason"] += (
                             "。请核对 error.details.recent_evidence 中的有效 evidence_id"
                         )
+                    if name == "mc_sleep" and path in (["at"], ["delay_minutes"]):
+                        now_local = format_local_time(tasks.clock())
+                        result["error_details"]["now_local"] = now_local
+                        result["reason"] += f"。当前 A 端本地时间：{now_local}"
                 except ReviewInvalidated as exc:
                     result = {
                         "not_executed": True,
@@ -1347,7 +1378,7 @@ class AstrBotAgent:
             return result
 
         async def invoke(record, arguments):
-            nonlocal say_queued, tool_definitions
+            nonlocal say_queued, tool_definitions, wakeup_scheduled
             name = record["name"]
             if record.get("remote"):
                 return await remote(record, **record["remote"])
@@ -1464,7 +1495,11 @@ class AstrBotAgent:
                 if selected is None:
                     raise ValueError("搜索提供商不存在")
                 return await task_search(tasks, job, selected, arguments, record["id"])
-            if job["instance"] is None and name not in ("mc_say", "mc_pause"):
+            if job["instance"] is None and name not in (
+                "mc_say",
+                "mc_pause",
+                "mc_sleep",
+            ):
                 read_attachment = (
                     name == "mc_workspace"
                     and arguments["mode"] == "read"
@@ -1964,6 +1999,10 @@ class AstrBotAgent:
                     "plan_id": record["id"],
                     "approval_command": approval_command(job),
                 }
+            if name == "mc_sleep":
+                result = tasks.schedule_wakeup(job, record["id"], arguments)
+                wakeup_scheduled = True
+                return result
             if name == "mc_say":
                 if operation_id := arguments.get("test_operation_id"):
                     trial = await tasks.client.call(
@@ -2597,7 +2636,7 @@ class AstrBotAgent:
                 streak["any_count"] += 1
 
         async def recover_step():
-            nonlocal say_queued
+            nonlocal say_queued, wakeup_scheduled
             step = job.get("open_step")
             if not step:
                 return
@@ -2642,6 +2681,12 @@ class AstrBotAgent:
                     and record.get("feedback_revision") == len(job.get("feedback", []))
                 ):
                     say_queued = True
+                if (
+                    record["name"] == "mc_sleep"
+                    and record.get("result", {}).get("status") == "scheduled"
+                    and (job.get("wakeup") or {}).get("id") == record["id"]
+                ):
+                    wakeup_scheduled = True
                 records.append(record)
             if len(records) != len(step["calls"]):
                 return
@@ -2890,14 +2935,19 @@ class AstrBotAgent:
                 item
                 for item in batch
                 if item.get("sender") == "system"
-                and item.get("event") == "proposal_invalidated"
+                and item.get("event") in ("proposal_invalidated", "wakeup_cancelled")
                 and "is_admin" not in item
             ]
-            content = "\n".join(
-                json.dumps(item, ensure_ascii=False)
-                for item in batch
-                if item not in notices
-            )
+            lines = []
+            for item in batch:
+                if item in notices:
+                    continue
+                if "is_admin" in item:
+                    stamp = item.get("time") if "id" in item else job.get("created")
+                    if stamp is not None:
+                        item = {**item, "local_time": format_local_time(stamp)}
+                lines.append(json.dumps(item, ensure_ascii=False))
+            content = "\n".join(lines)
             pending = [{"role": "user", "content": content}] if content else []
             # Only feedback has both an ID and an origin flag; creation has no ID.
             origins = {
@@ -3183,6 +3233,8 @@ class AstrBotAgent:
         cyber_prefix = self.cyber_prompt_prefix(store=tasks.store, task=job["id"])
         # Recovery may materialize a result and consult the current schema budget.
         await recover_step()
+        if wakeup_scheduled:
+            return
         if say_queued:
             job["messages"].extend(drain_main_input())
             job["state"] = "waiting"
@@ -3239,6 +3291,7 @@ class AstrBotAgent:
                 if (
                     runner.done()
                     or say_queued
+                    or wakeup_scheduled
                     or job["state"] == "paused"
                     or job["stop_requested"]
                 ):
@@ -3317,6 +3370,7 @@ class AstrBotAgent:
                 if (
                     not runner.done()
                     and not say_queued
+                    and not wakeup_scheduled
                     and not tasks.active_plan(job)
                     and not job["pending"]
                 ):
@@ -3331,6 +3385,7 @@ class AstrBotAgent:
                 and final_text
                 and response.role != "err"
                 and not say_queued
+                and not wakeup_scheduled
                 and not job["plan"]
                 and not tasks.active_plan(job)
                 and not job["stop_requested"]

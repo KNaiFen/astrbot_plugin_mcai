@@ -81,6 +81,13 @@ def variants(key, entries):
     }
 
 
+WAKEUP_TEXT = {"type": "string", "minLength": 1, "pattern": "\\S"}
+WAKEUP_FIELDS = {
+    "reason": {**WAKEUP_TEXT, "description": "等待原因与醒来后的核对事项。"},
+    "group_notice": {**WAKEUP_TEXT, "description": "发给群里的简短提示。"},
+    "notify_group": {"type": "boolean", "description": "true 主动通知，false 静默。"},
+}
+
 SCRIPT_FILES = {
     "evidence_ids": {
         "type": "array",
@@ -1619,6 +1626,36 @@ TOOLS = [
         "确无可行路径且需管理员处理时硬暂停，返回paused及resume_command。仅缺补充或需要管理员指示下一步时优先用mc_say或final配合 “/mcaisay 任务名 内容” 继续，硬暂停须 “/mcairesume 任务名” 。",
         contract({"reason": {"type": "string", "minLength": 1}}, ("reason",)),
     ),
+    (
+        "mc_sleep",
+        "挂起本轮，按相对延时或 A 端本地时刻自动唤醒。保留后台任务。",
+        variants(
+            "mode",
+            {
+                "after": (
+                    {
+                        "delay_minutes": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 10080,
+                        },
+                        **WAKEUP_FIELDS,
+                    },
+                    ("delay_minutes", "reason"),
+                ),
+                "at": (
+                    {
+                        "at": {
+                            **WAKEUP_TEXT,
+                            "description": "HH:MM（已过顺延），或带时间的 ISO-8601。",
+                        },
+                        **WAKEUP_FIELDS,
+                    },
+                    ("at", "reason"),
+                ),
+            },
+        ),
+    ),
 ]
 
 
@@ -2070,7 +2107,7 @@ TOOLS.extend(
     ]
 )
 BASE_TOOLS = frozenset(
-    "mc_instances mc_select_instance mc_status mc_history mc_knowledge mc_say mc_pause "
+    "mc_instances mc_select_instance mc_status mc_history mc_knowledge mc_say mc_pause mc_sleep "
     "mc_job_read mc_job_wait mc_job_cancel mc_artifact_read mc_artifact_find "
     "mc_operation_read mc_context_history mc_query mc_tools "
     "mc_players mc_metrics mc_chunks mc_objects mc_profile mc_inspect mc_runtime "

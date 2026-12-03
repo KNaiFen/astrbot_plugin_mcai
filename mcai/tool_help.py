@@ -97,6 +97,12 @@ EXAMPLES = {
         "text": "麻烦发一下大概几点开始报错的，用 “/mcaisay 任务名 内容” 回复就行"
     },
     "mc_pause": {"reason": "托管窗口未打开，需要管理员在服务端目录运行mcai tm"},
+    "mc_sleep": {
+        "mode": "after",
+        "delay_minutes": 15,
+        "reason": "重启后等待运行15分钟，再复查TPS和内存趋势",
+        "group_notice": "服务端已重启，我等15分钟后再回来复查一轮TPS和内存趋势。",
+    },
     "mc_mods": {
         "source": "modrinth",
         "mode": "search",
@@ -140,6 +146,10 @@ GUIDANCE = {
     "mc_profile": "Probe采样实测对象及可用区块阶段的tick耗时；spark报告采样权重。解释来源、范围与窗口。"
     "每实例一次采样；若已有外部spark采样，按实际冲突处理。",
     "mc_inspect": "实体使用实际UUID，方块使用全局方块坐标。只读已加载对象；未找到UUID不能证明已删除。",
+    "mc_sleep": "mode=after传delay_minutes相对延时；mode=at传A端本地时刻（HH:MM或YYYY-MM-DD HH:MM／ISO-8601）。"
+    "单任务同时只保留一个待触发预约，调用后结束本轮并保留后台任务，等待期间不发@提醒。"
+    "notify_group=false 静默，true 总是通知；未指定时，有 group_notice 或等待不少于2分钟才发提示。"
+    "每日或每周固定维护请用mc_propose提交schedule，不要长期挂起占用实例。",
 }
 
 

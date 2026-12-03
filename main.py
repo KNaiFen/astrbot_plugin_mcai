@@ -21,7 +21,12 @@ from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 from .mcai.astrbot_agent import AstrBotAgent
 from .mcai.attachments import message_attachments, receive_attachments, recognize_image
 from .mcai.client import HostClient, RemoteError
-from .mcai.configuration import allowed_group_ids, incident_routes, powershell_path
+from .mcai.configuration import (
+    allowed_group_ids,
+    host_offline_route,
+    incident_routes,
+    powershell_path,
+)
 from .mcai.downloads import Downloads
 from .mcai.jobs import Jobs
 from .mcai.memory_job import MemoryJob
@@ -36,6 +41,9 @@ from .mcai.tasks import (
     FORCE_ACTIONS,
     SERVER_ACTIONS,
     Tasks,
+    format_delay_label,
+    format_local_time,
+    format_short_clock,
     space_commands,
 )
 from .mcai.tracing import trace_event
@@ -234,6 +242,8 @@ def incident_clock(stamp, poll_now):
 def incident_line(row, poll_now):
     clock = incident_clock(row.get("time"), poll_now)
     suffix = f"（{clock}）" if clock else ""
+    if row.get("recovered"):
+        return f"「{row['instance']}」：{row['summary']}{suffix}"
     status = ""
     if row.get("type") not in ("alert", "schedule"):
         status = (
@@ -327,6 +337,8 @@ class MCAI(Star):
             ),
             self.notify,
             task_token_limit=config.get("task_token_limit", 0),
+            max_wakeup_minutes=config.get("task_max_wakeup_minutes", 1440),
+            max_auto_wakeups=config.get("task_max_auto_wakeups", 6),
             model_failure_pause_minutes=config.get("model_failure_pause_minutes", 0),
             local_jobs=Jobs(self.store),
             downloads=Downloads(
@@ -504,7 +516,7 @@ class MCAI(Star):
             await client.close()
             self.ask_workers.pop(sender, None)
 
-    def queue_connection_alert(self, url, routes, now, state, error):
+    def queue_connection_alert(self, url, origins, now, state, error):
         recovered = error is None
         identity = uuid.uuid4().hex
         duration = max(0, int(now - state["since"]))
@@ -513,7 +525,9 @@ class MCAI(Star):
             if recovered
             else f"连不上 B：最近一次轮询错误类别为 {error}。"
         )
-        origins = sorted(set(routes.values()))
+        text = summary
+        if not recovered:
+            text += f"\n可用 “/mcainew 任务名 处理事件 {identity}” 发起排查"
         row = {
             "id": identity,
             "type": "alert",
@@ -547,7 +561,7 @@ class MCAI(Star):
                         "task": None,
                         "origin": origin,
                         "mention": None,
-                        "text": f"{summary}\n可用 “/mcainew 任务名 处理事件 {identity}” 发起排查",
+                        "text": text,
                         "sent": False,
                     },
                 )
@@ -558,6 +572,15 @@ class MCAI(Star):
 
     async def poll_incidents(self, routes, *, now=None):
         client = self.tasks.client
+        dedicated = host_offline_route(
+            self.config.get("host_offline_route", ""), self.config.get("group_ids", [])
+        )
+        if dedicated:
+            origins = [dedicated]
+        elif "*" in routes:
+            origins = [routes["*"]]
+        else:
+            origins = sorted(set(routes.values()))
         existing_cursor = self.store.get("incident_cursor", client.url)
         cursor = existing_cursor or {"seq": 0}
         state = self.store.get("incident_connection", client.url) or {}
@@ -585,7 +608,7 @@ class MCAI(Star):
             ValueError,
             TimeoutError,
         ) as exc:
-            if not routes:
+            if not origins:
                 return
             if not state:
                 state = {"since": poll_now, "alerted": False}
@@ -597,7 +620,7 @@ class MCAI(Star):
                 >= self.config.get("host_offline_alert_minutes", 3) * 60
             ):
                 self.queue_connection_alert(
-                    client.url, routes, poll_now, state, type(exc).__name__
+                    client.url, origins, poll_now, state, type(exc).__name__
                 )
             return
         if self.tasks.activity_revision != revision:
@@ -606,11 +629,13 @@ class MCAI(Star):
             not isinstance(feed, dict) or not {"stream_id", "high_water"} <= feed.keys()
         ):
             return
-        if routes and state:
-            if state["alerted"]:
-                self.queue_connection_alert(client.url, routes, poll_now, state, None)
+        if state:
+            if state["alerted"] and origins:
+                self.queue_connection_alert(client.url, origins, poll_now, state, None)
             else:
                 self.store.save("incident_connection", client.url, {})
+        if dedicated and not routes:
+            return
         if not isinstance(feed, dict):
             raise ValueError("B 未返回留证流标识，请配套更新 A、B")
         items = feed["items"] if routes else []
@@ -641,17 +666,18 @@ class MCAI(Star):
                 )
             return
 
-        groups = {}
+        groups, disk_updates = {}, {}
         stale = []
         for row in items:
             origin = routes.get(row["instance"], routes.get("*"))
             if not origin or not row.get("notify", True):
                 continue
             stamp = row.get("time")
+            expired = False
             if type(stamp) in (int, float):
-                if stamp < poll_now - MAX_INCIDENT_NOTIFY_AGE:
+                expired = stamp < poll_now - MAX_INCIDENT_NOTIFY_AGE
+                if expired:
                     stale.append(row["seq"])
-                    continue
                 if existing_cursor is None and stamp < state["since"]:
                     continue
             identity = row["id"]
@@ -659,15 +685,46 @@ class MCAI(Star):
                 "incident_notified", identity
             ):
                 continue
+            if row.get("reason") == "disk_low" and "affected_volumes" in row:
+                disk_key = json.dumps([client.url, origin])
+                if disk_key not in disk_updates:
+                    saved = self.store.get("disk_alert_group", disk_key)
+                    if not saved or saved["stream_id"] != feed["stream_id"]:
+                        saved = {
+                            "stream_id": feed["stream_id"],
+                            "instances": {},
+                            "alerted": [],
+                        }
+                    disk_updates[disk_key] = saved
+                disk = disk_updates[disk_key]
+                low, alerted = disk["instances"], set(disk["alerted"])
+                if row.get("recovered"):
+                    low.pop(row["instance"], None)
+                    remaining = {
+                        volume for volumes in low.values() for volume in volumes
+                    }
+                    notify = bool(alerted - remaining)
+                    disk["alerted"] = sorted(alerted & remaining)
+                else:
+                    low[row["instance"]] = row["affected_volumes"]
+                    notify = bool(set(row["affected_volumes"]) - alerted)
+                    if not expired:
+                        disk["alerted"] = sorted(alerted.union(row["affected_volumes"]))
+                if not notify:
+                    continue
+            if expired:
+                continue
             groups.setdefault(origin, []).append(row)
 
-        records = []
+        records = [
+            ("disk_alert_group", key, state) for key, state in disk_updates.items()
+        ]
         for origin, batch in groups.items():
             if len(batch) == 1:
                 row = batch[0]
                 key = "incident-" + row["id"]
                 body = incident_line(row, poll_now)
-                if row.get("type") in ("alert", "schedule"):
+                if not row.get("recovered"):
                     body += f"\n可用 “/mcainew 任务名 处理事件 {row['id']}” 发起排查"
             else:
                 digest = hashlib.sha256(",".join(row["id"] for row in batch).encode())
@@ -675,14 +732,14 @@ class MCAI(Star):
                 lines = [f"收到 {len(batch)} 条服务端事件通知："]
                 for row in batch[:MAX_INCIDENT_BATCH_LINES]:
                     line = incident_line(row, poll_now)
-                    if row.get("type") in ("alert", "schedule"):
+                    if not row.get("recovered"):
                         line += f"（事件 {row['id']}）"
                     lines.append("- " + line)
                 if len(batch) > MAX_INCIDENT_BATCH_LINES:
                     lines.append(
                         f"… 另有 {len(batch) - MAX_INCIDENT_BATCH_LINES} 条事件，请前往 MCAI 设置页「故障与告警」查看完整记录。"
                     )
-                if any(row.get("type") in ("alert", "schedule") for row in batch):
+                if any(not row.get("recovered") for row in batch):
                     lines.append(
                         "\n如需排查，可用 “/mcainew 任务名 处理事件 <事件编号>” 发起任务。"
                     )
@@ -706,7 +763,7 @@ class MCAI(Star):
             )
         if records or cursor != existing_cursor:
             self.store.save_many(*records, ("incident_cursor", client.url, cursor))
-        if records:
+        if groups:
             self.tasks.wake_outbox()
         if stale:
             self.store.log(
@@ -1397,6 +1454,11 @@ class MCAI(Star):
                         "done": "已验收",
                         "stopped": "已中止",
                     }[job["state"]]
+                    if job["state"] == "waiting" and (wakeup := job.get("wakeup")):
+                        clock = format_short_clock(
+                            wakeup["wake_at"], self.tasks.clock()
+                        )
+                        task_status = f"待唤醒（{clock}）"
                     footer = (
                         f"\n\n批准人 QQ：{approved.get('approved_by', '未记录')}"
                         + f"\n方案状态：{plan_status}；任务状态：{task_status}"
@@ -1457,6 +1519,23 @@ class MCAI(Star):
                 ) and job.get("operation"):
                     state["applying"] = (
                         f"正在核对正式服操作 {job['operation']} 的进度。"
+                    )
+                if job["state"] == "waiting" and (wakeup := job.get("wakeup")):
+                    local = format_local_time(wakeup["wake_at"])
+                    remaining = format_delay_label(
+                        wakeup["wake_at"] - self.tasks.clock()
+                    )
+                    notice = (
+                        f"方案已批准，已安排在 {local} 自动继续"
+                        if self.tasks.active_plan(job)
+                        else f"待唤醒，预计 {local} 自动继续"
+                    )
+                    state["waiting"] = (
+                        f"{notice}（A 端本地时间，剩余约 {remaining}）。"
+                        f"\n原因：{wakeup['reason']}"
+                        f"\n连续自动唤醒：{job.get('wakeup_streak', 0)} / {self.tasks.max_auto_wakeups}。"
+                        f"\n{audience}可用 “/mcaisay {name} 内容” 提前补充。"
+                        f"管理员可用 “/mcaipause {name}” 暂停或 “/mcaistop {name}” 中止。"
                     )
                 usage = task_usage(
                     self.store,

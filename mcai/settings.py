@@ -55,7 +55,12 @@ from .cleanup import (
     settled,
 )
 from .client import HostClient, RemoteError
-from .configuration import incident_routes, powershell_path, powershell_version
+from .configuration import (
+    host_offline_route,
+    incident_routes,
+    powershell_path,
+    powershell_version,
+)
 from .downloads import MODRINTH
 from .environment import executable_status
 from .model_prices import sync_upstream_prices
@@ -145,6 +150,9 @@ def filtered_tasks(store, state, search):
                     job.get("brief") or "",
                     value,
                     label,
+                    "待唤醒 定时唤醒"
+                    if value == "waiting" and job.get("wakeup")
+                    else "",
                     mode,
                     "快通道" if mode == "fast" else "",
                 )
@@ -971,6 +979,9 @@ class Settings:
                         if plan
                         else None,
                         "mode": job.get("mode", "normal"),
+                        "wakeup": job.get("wakeup"),
+                        "wakeup_streak": job.get("wakeup_streak", 0),
+                        "max_auto_wakeups": tasks.max_auto_wakeups,
                         "continuation": approved["snapshot"]["plan"].get("continuation")
                         if approved
                         else None,
@@ -1023,7 +1034,7 @@ class Settings:
                     list(dict.fromkeys(ids)), force=not only_missing, sender=sender
                 )
         key = body["id"]
-        if action in ("approve", "resume"):
+        if action in ("approve", "resume", "wake_now"):
             existing = tasks.jobs.get(key)
             if existing and (
                 action == "resume"
@@ -1033,6 +1044,8 @@ class Settings:
                 and existing.get("plan")
                 and isinstance(body.get("code"), str)
                 and body["code"].strip().upper() == existing["plan"]["approval_code"]
+                or action == "wake_now"
+                and existing.get("wakeup")
             ):
                 await tasks.wait_worker_idle(existing)
         async with tasks.create_lock:
@@ -1068,7 +1081,15 @@ class Settings:
                 or job["stop_requested"]
             ):
                 raise ValueError("没有这个进行中的任务，或任务正在结束")
-            if action not in ("say", "approve", "pause", "resume", "stop", "done"):
+            if action not in (
+                "say",
+                "approve",
+                "pause",
+                "resume",
+                "stop",
+                "done",
+                "wake_now",
+            ):
                 raise ValueError("未知的任务管理动作")
             tasks.log(job, "web_task_control", sender=sender, action=action)
             if action == "say":
@@ -1094,6 +1115,8 @@ class Settings:
                 tasks.pause_requested(job)
             elif action == "resume":
                 tasks.resume(job)
+            elif action == "wake_now":
+                tasks.wake_now(job, sender=sender)
             else:
                 archive = body.get("archive")
                 if (
@@ -1258,6 +1281,10 @@ class Settings:
 
             for key, value in fields.items():
                 validate_field(key, value, schema[key])
+            if not 1 <= fields.get("task_max_wakeup_minutes", 1440) <= 10080:
+                raise ValueError("单次定时唤醒最长等待分钟数须为 1 至 10080")
+            if not 0 <= fields.get("task_max_auto_wakeups", 6) <= 100:
+                raise ValueError("连续自动唤醒次数上限须为 0 至 100")
             if "host_token" in fields and not fields["host_token"].strip():
                 del fields["host_token"]
             if any(
@@ -1285,10 +1312,19 @@ class Settings:
                 raise ValueError("B 失联告警分钟数至少为 1")
             if fields.get("auto_cleanup_days", 0) < 0:
                 raise ValueError("自动清理天数不能小于 0")
+            allowed = fields.get("group_ids", plugin.config.get("group_ids", []))
             incident_routes(
                 fields.get("incident_routes", plugin.config.get("incident_routes", [])),
-                fields.get("group_ids", plugin.config.get("group_ids", [])),
+                allowed,
             )
+            route = host_offline_route(
+                fields.get(
+                    "host_offline_route", plugin.config.get("host_offline_route", "")
+                ),
+                allowed,
+            )
+            if "host_offline_route" in fields:
+                fields["host_offline_route"] = route
             if (
                 "group_forward_threshold" in fields
                 and fields["group_forward_threshold"] < 1
@@ -1486,6 +1522,10 @@ class Settings:
                 plugin.tasks.retired_clients.append(plugin.tasks.client)
                 plugin.tasks.client, plugin.tasks.agent = client, agent
                 plugin.tasks.task_token_limit = config.get("task_token_limit", 0)
+                plugin.tasks.max_wakeup_minutes = config.get(
+                    "task_max_wakeup_minutes", 1440
+                )
+                plugin.tasks.max_auto_wakeups = config.get("task_max_auto_wakeups", 6)
                 plugin.tasks.model_failure_pause_minutes = config.get(
                     "model_failure_pause_minutes", 0
                 )
@@ -1495,6 +1535,9 @@ class Settings:
             "config": {
                 "web_search_mode": "cached",
                 "workspace_java_path": "",
+                "task_max_wakeup_minutes": 1440,
+                "task_max_auto_wakeups": 6,
+                "host_offline_route": "",
                 "backup_provider_id": "",
                 "fast_reasoning_effort": "",
                 "backup_reasoning_effort": "",

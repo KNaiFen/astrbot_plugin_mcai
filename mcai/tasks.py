@@ -5,11 +5,13 @@ import hashlib
 import inspect
 import json
 import logging
+import math
 import re
 import shutil
 import time
 import traceback
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import aiohttp
@@ -17,6 +19,7 @@ import aiohttp
 from .agent_runtime import (
     RETRY_DELAYS,
     cybersecurity_risk_error,
+    plain_group_text,
     progress_text,
     retryable,
 )
@@ -54,6 +57,86 @@ FORCE_ESCALATE_CANCEL_TIMEOUT = 10
 UNPUBLISHED_TRIAL_CLEANUP_TIMEOUT = 90
 CONTROL_OBSERVE_SECONDS = 180
 logger = logging.getLogger(__name__)
+
+
+def format_local_time(stamp):
+    local = datetime.fromtimestamp(stamp).astimezone()
+    return f"{local:%Y-%m-%d %H:%M:%S} {local.isoformat()[-6:]}"
+
+
+def format_short_clock(target, now):
+    target, now = datetime.fromtimestamp(target), datetime.fromtimestamp(now)
+    if target.date() == now.date():
+        return target.strftime("%H:%M")
+    return target.strftime(
+        "%m-%d %H:%M" if target.year == now.year else "%Y-%m-%d %H:%M"
+    )
+
+
+def format_delay_label(seconds):
+    minutes = math.ceil(max(0, seconds) / 60)
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    return (
+        "".join(
+            f"{value} {unit}"
+            for value, unit in ((days, "天"), (hours, "小时"), (minutes, "分钟"))
+            if value
+        )
+        or "0 分钟"
+    )
+
+
+class WakeupTimeError(ValueError):
+    def __init__(self, message, now):
+        self.now_local = format_local_time(now)
+        super().__init__(f"{message}。当前 A 端本地时间：{self.now_local}")
+
+
+def parse_wakeup_target(arguments, now, max_wakeup_minutes):
+    mode = arguments["mode"]
+    try:
+        if mode == "after":
+            delay = arguments["delay_minutes"]
+            if type(delay) is not int or not 1 <= delay <= max_wakeup_minutes:
+                raise ValueError(f"等待分钟数须为 1 至 {max_wakeup_minutes} 的整数")
+            return now + delay * 60
+        spec = arguments["at"].strip()
+        if re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", spec):
+            local = datetime.combine(
+                datetime.fromtimestamp(now).date(),
+                datetime.strptime(spec, "%H:%M").time(),
+            )
+            for offset in range(max_wakeup_minutes // 1440 + 3):
+                candidate = local + timedelta(days=offset)
+                choices = [candidate.replace(fold=fold).timestamp() for fold in (0, 1)]
+                after_now = [
+                    stamp
+                    for stamp in choices
+                    if stamp > now and datetime.fromtimestamp(stamp) == candidate
+                ]
+                if after_now:
+                    wake_at = min(after_now)
+                    break
+            else:
+                raise ValueError("无法确定下一个本地时刻")
+        else:
+            if not re.search(r"[Tt ]\d{2}", spec):
+                raise ValueError("请填写 HH:MM 或带时间的 ISO-8601 日期")
+            target = datetime.fromisoformat(spec)
+            wake_at = target.timestamp()
+            if target.tzinfo is None and datetime.fromtimestamp(wake_at) != target:
+                raise ValueError("该分钟在 A 端本地时区不存在")
+        delay = wake_at - now
+        if delay <= 0:
+            raise ValueError("目标时刻已过去")
+        if delay < 15:
+            raise ValueError("距目标不足 15 秒，无需休眠")
+        if delay > max_wakeup_minutes * 60:
+            raise ValueError(f"超出单次等待上限 {max_wakeup_minutes} 分钟")
+        return wake_at
+    except (ValueError, OSError, OverflowError) as exc:
+        raise WakeupTimeError(str(exc), now) from exc
 
 
 def occupies_instance(job):
@@ -174,6 +257,20 @@ def task_violations(job) -> list[str]:
         violations.append("applying 缺少 operation 或 applied_plan")
     if state == "paused" and "pause_reason" not in job:
         violations.append("paused 缺少 pause_reason")
+    if (wakeup := job.get("wakeup")) is not None:
+        if state != "waiting" or plan:
+            violations.append("wakeup 只允许在无待批准 plan 的 waiting 状态")
+        if (
+            not isinstance(wakeup, dict)
+            or any(
+                not isinstance(wakeup.get(key), str) or not wakeup[key].strip()
+                for key in ("id", "reason")
+            )
+            or wakeup.get("mode") not in ("after", "at")
+            or type(wakeup.get("wake_at")) not in (float, int)
+            or not math.isfinite(wakeup["wake_at"])
+        ):
+            violations.append("wakeup 缺少有效的 id、reason、mode 或 wake_at")
     if (
         state in ("done", "stopped")
         and not job.get("cancel_pending")
@@ -265,10 +362,18 @@ class Tasks:
         workspace=None,
         task_token_limit=0,
         model_failure_pause_minutes=0,
+        max_wakeup_minutes=1440,
+        max_auto_wakeups=6,
+        clock=time.time,
     ):
         self.store, self.client, self.agent, self.notify = store, client, agent, notify
         self.task_token_limit = task_token_limit
         self.model_failure_pause_minutes = model_failure_pause_minutes
+        self.max_wakeup_minutes = max_wakeup_minutes
+        self.max_auto_wakeups = max_auto_wakeups
+        self.clock = clock
+        self.wakeup_worker = None
+        self.wakeup_event = asyncio.Event()
         self.local_jobs, self.downloads, self.workspace = (
             local_jobs,
             downloads,
@@ -487,6 +592,7 @@ class Tasks:
         if self.outbox_worker is not None:
             return
         self.outbox_worker = asyncio.create_task(self.deliver())
+        self.wakeup_worker = asyncio.create_task(self.run_wakeups())
         for control in self.store.all("web_control"):
             if control.get("origin"):
                 self.observe_control_later(control)
@@ -507,6 +613,209 @@ class Tasks:
                 self.wake(job)
             elif job["state"] == "applying":
                 self.wake(job)
+            elif job.get("wakeup") and job.get("open_step"):
+                self.wake(job)
+
+    def wake_scheduler(self):
+        self.wakeup_event.set()
+
+    def schedule_wakeup(self, job, wake_id, arguments):
+        wakeup = job.get("wakeup")
+        if not wakeup or wakeup["id"] != wake_id:
+            count = job.get("wakeup_streak", 0)
+            if self.max_auto_wakeups <= 0:
+                raise ValueError("定时自唤醒已禁用")
+            if job.get("plan"):
+                raise ValueError("已有待批准方案，不能预约唤醒")
+            if job["state"] == "applying" or job.get("operation"):
+                raise ValueError("修复操作未结算，不能预约唤醒")
+            if count >= self.max_auto_wakeups:
+                raise ValueError("已达到连续自动唤醒上限，等管理员补充或续接")
+            now = self.clock()
+            wake_at = parse_wakeup_target(arguments, now, self.max_wakeup_minutes)
+            mode = arguments["mode"]
+            notice = arguments.get("group_notice")
+            notify = arguments.get("notify_group")
+            delay = wake_at - now
+            should_notify = notify is not False and bool(
+                notice or notify or delay >= 120
+            )
+            wakeup = {
+                "id": wake_id,
+                "mode": mode,
+                "spec": arguments["delay_minutes" if mode == "after" else "at"],
+                "created_at": now,
+                "wake_at": wake_at,
+                "scheduled_local": format_local_time(wake_at),
+                "reason": arguments["reason"],
+                "notify_group": should_notify,
+                "feedback_revision": len(job.get("feedback", [])),
+                "auto_wake_count": count,
+                "max_auto_wakeups": self.max_auto_wakeups,
+            }
+            job.update(state="waiting", wakeup=wakeup)
+            self.log(job, "task_wakeup_scheduled", wakeup=wakeup)
+            self.save(job)
+            self.wake_scheduler()
+        now, wake_at = wakeup["created_at"], wakeup["wake_at"]
+        delay = wake_at - now
+        identity = f"wakeup-{wake_id}"
+        if wakeup["notify_group"] and not self.store.get("outbox", f"{identity}-0"):
+            clock = format_short_clock(wake_at, now)
+            say = f"/mcaisay {job['name']}"
+            notice = plain_group_text(arguments.get("group_notice", ""))
+            if notice:
+                if say not in notice:
+                    notice += f"\n预计 {clock} 继续，可用 “{say} 内容” 提前补充。"
+            else:
+                notice = (
+                    f"约 {format_delay_label(delay)}后（{clock}）继续排查。"
+                    f"\n提前补充：“{say} 内容”。"
+                    f"管理员可用 “/mcaipause {job['name']}” 暂停或 “/mcaistop {job['name']}” 中止。"
+                )
+            self.message(job, notice, mention=None, identity=identity)
+        return {
+            "status": "scheduled",
+            "wake_id": wake_id,
+            "mode": wakeup["mode"],
+            "wake_at": wake_at,
+            "wake_at_local": wakeup["scheduled_local"],
+            "now_local": format_local_time(now),
+            "delay_seconds": delay,
+            "reason": wakeup["reason"],
+            "notified_group": wakeup["notify_group"],
+            "auto_wake_count": wakeup["auto_wake_count"],
+            "max_auto_wakeups": wakeup["max_auto_wakeups"],
+            "remaining_auto_wakeups": wakeup["max_auto_wakeups"]
+            - wakeup["auto_wake_count"],
+        }
+
+    def cancel_wakeup(self, job, *, reason, notify_pending=False, save=True):
+        if not (wakeup := job.pop("wakeup", None)):
+            return
+        self.log(job, "task_wakeup_cancelled", wakeup=wakeup, reason=reason)
+        if notify_pending:
+            why = {
+                "admin_feedback": "收到管理员补充",
+                "member_feedback": "收到群成员补充",
+                "paused": "任务已暂停",
+            }[reason]
+            job["pending"].append(
+                {
+                    "sender": "system",
+                    "event": "wakeup_cancelled",
+                    "wake_id": wakeup["id"],
+                    "text": f"{why}，已取消原定于 {wakeup['scheduled_local']} 的唤醒。原预约原因：{wakeup['reason']}",
+                }
+            )
+        if save:
+            self.save(job)
+        self.wake_scheduler()
+
+    def wake_now(self, job, *, sender="admin"):
+        if job["state"] != "waiting" or not job.get("wakeup") or job["stop_requested"]:
+            raise ValueError("当前任务没有待唤醒的预约")
+        if job["id"] in self.workers:
+            raise ValueError("正在保存排查进度，请稍后唤醒")
+        wakeup = job["wakeup"]
+        self.cancel_wakeup(job, reason="manual_wakeup", save=False)
+        job.update(state="running", wakeup_streak=0)
+        self.log(job, "task_wakeup_manual", wakeup=wakeup, sender=sender)
+        job["pending"].append(
+            {
+                "sender": "system",
+                "event": "manual_wakeup",
+                "local_time": format_local_time(self.clock()),
+                "text": f"管理员提前唤醒任务。原预约原因：{wakeup['reason']}。请按当前现场继续排查。",
+            }
+        )
+        self.save(job)
+        self.wake(job)
+
+    async def process_due_wakeups(self, now=None):
+        next_due = None
+        async with self.create_lock:
+            if now is None:
+                now = self.clock()
+            for job in self.jobs.values():
+                wakeup = job.get("wakeup")
+                if (
+                    not wakeup
+                    or job["state"] != "waiting"
+                    or job["stop_requested"]
+                    or job["id"] in self.workers
+                    or job.get("open_step")
+                ):
+                    continue
+                wake_at = wakeup["wake_at"]
+                if wake_at > now:
+                    next_due = wake_at if next_due is None else min(next_due, wake_at)
+                    continue
+                delayed = now - wake_at
+                job.pop("wakeup")
+                if delayed > 86400:
+                    self.log(
+                        job,
+                        "task_wakeup_expired",
+                        wakeup=wakeup,
+                        delayed_seconds=delayed,
+                    )
+                    self.save(job)
+                    self.message(
+                        job,
+                        f"原定于 {wakeup['scheduled_local']} 的唤醒已错过超过 24 小时，已取消。"
+                        f"可用 “/mcaisay {job['name']} 内容” 继续排查。",
+                        job["admin"],
+                        identity=f"wakeup-expired-{wakeup['id']}",
+                    )
+                    continue
+                count = job.get("wakeup_streak", 0) + 1
+                job.update(state="running", wakeup_streak=count)
+                notice = "已到预约时间，请根据当前现场继续排查。"
+                if delayed >= 120:
+                    notice += f"因插件离线，唤醒延迟约 {format_delay_label(delayed)}。"
+                if wakeup["mode"] == "at" and delayed >= 1800:
+                    notice += "原预约时段已错过，必须重新核对现场和操作条件，勿沿用原低峰或时段假设直接执行敏感操作。"
+                event = {
+                    "sender": "system",
+                    "event": "scheduled_wakeup",
+                    "wake_id": wakeup["id"],
+                    "mode": wakeup["mode"],
+                    "reason": wakeup["reason"],
+                    "scheduled_at_local": wakeup["scheduled_local"],
+                    "actual_at_local": format_local_time(now),
+                    "waited_seconds": now - wakeup["created_at"],
+                    "delayed_seconds": delayed,
+                    "auto_wake_count": count,
+                    "max_auto_wakeups": self.max_auto_wakeups,
+                    "remaining_auto_wakeups": max(0, self.max_auto_wakeups - count),
+                    "text": notice,
+                }
+                self.log(job, "task_wakeup_triggered", wakeup=wakeup, **event)
+                job["pending"].append(event)
+                self.save(job)
+                self.wake(job)
+        return next_due
+
+    async def run_wakeups(self):
+        while True:
+            self.wakeup_event.clear()
+            next_due = await self.process_due_wakeups()
+            if next_due is None:
+                await self.wakeup_event.wait()
+                continue
+            waiter = asyncio.create_task(self.wakeup_event.wait())
+            sleeper = asyncio.create_task(
+                asyncio.sleep(min(max(next_due - self.clock(), 0.1), 30.0))
+            )
+            try:
+                await asyncio.wait(
+                    (waiter, sleeper), return_when=asyncio.FIRST_COMPLETED
+                )
+            finally:
+                waiter.cancel()
+                sleeper.cancel()
+                await asyncio.gather(waiter, sleeper, return_exceptions=True)
 
     def message(self, job, text="", mention=None, *, identity=None, parts=None):
         from .search import render_citations
@@ -585,6 +894,7 @@ class Tasks:
     def pause(self, job, reason):
         if job["stop_requested"] or job["state"] == "paused":
             return
+        self.cancel_wakeup(job, reason="paused", notify_pending=True, save=False)
         job.update(state="paused", pause_reason=reason)
         self.log(job, "task_paused", reason=reason)
         self.save(job)
@@ -628,6 +938,7 @@ class Tasks:
         except OSError as exc:
             raise ValueError(f"续接失败，无法写入审计：{exc}") from exc
         job.pop("pause_reason")
+        job["wakeup_streak"] = 0
         if (
             job.get("plan")
             and not job.get("operation")
@@ -1991,6 +2302,15 @@ class Tasks:
         self, job, sender, text, *, is_admin, feedback_id=None, attachments=()
     ):
         self.check_feedback(job, is_admin)
+        if is_admin:
+            job["wakeup_streak"] = 0
+        if job["state"] not in ("applying", "paused"):
+            self.cancel_wakeup(
+                job,
+                reason="admin_feedback" if is_admin else "member_feedback",
+                notify_pending=True,
+                save=False,
+            )
         if text:
             self.append_feedback(job, sender, text, is_admin, feedback_id=feedback_id)
         for author, admin, attachment_text in attachments:
@@ -2133,6 +2453,7 @@ class Tasks:
                 else short_hash[:6]
             )
         plan["approval_code"] = code
+        self.cancel_wakeup(job, reason="proposed", save=False)
         job["last_proposal"] = {"id": plan["id"], "code": code}
         job["plan"] = plan
         job.pop("proposal_invalidated", None)
@@ -2159,6 +2480,7 @@ class Tasks:
             job.get("mode") == "fast"
             and not say_queued
             and not job.get("plan")
+            and not job.get("wakeup")
             and not self.active_plan(job)
             and not job.get("failed_operation")
             and not job.get("background")
@@ -2247,6 +2569,7 @@ class Tasks:
         return {"status": "completed", "plan_id": plan_id, "summary": summary}
 
     def queue_apply(self, job, plan, *, operation_id=None):
+        self.cancel_wakeup(job, reason="applying", save=False)
         job.pop("trial_release_waived", None)
         job.pop("release_submitted", None)
         job.pop("release_checkpoint", None)
@@ -2307,6 +2630,7 @@ class Tasks:
         if job["id"] in self.workers:
             raise ValueError("正在整理排查结果，请稍后再批准")
         approved_at = time.time()
+        job["wakeup_streak"] = 0
         job["approval"] = {
             "plan_id": plan["id"],
             "code": current,
@@ -2358,6 +2682,7 @@ class Tasks:
                 f"修复正在执行，请完成后验收，或使用 “/mcaistop {job['name']}” 中止。"
             )
         was_applying = job["state"] == "applying" or bool(job.get("operation"))
+        self.cancel_wakeup(job, reason="done" if done else "stopped", save=False)
         job["stop_requested"] = True
         job["cancel_pending"] = True
         job["finish_as"] = "done" if done else "stopped"
@@ -2437,6 +2762,10 @@ class Tasks:
                 if item["state"] == "waiting" and item["plan"]
                 else state.get(item["state"], item["state"])
             )
+            if item["state"] == "waiting" and (wakeup := item.get("wakeup")):
+                label = (
+                    f"待唤醒（{format_short_clock(wakeup['wake_at'], self.clock())}）"
+                )
             lines.append(
                 f"{item['name']} · {item['instance'] or '待识别'} · {label}"
                 + (
@@ -2861,8 +3190,10 @@ class Tasks:
                             self.pause(job, "管理员要求在修复操作完成后暂停")
                 if job["state"] == "paused" or job["stop_requested"]:
                     break
-                job["state"] = "running"
-                self.save(job)
+                if not (job.get("wakeup") and job.get("open_step")):
+                    self.cancel_wakeup(job, reason="running", save=False)
+                    job["state"] = "running"
+                    self.save(job)
                 called_tool = await self.agent.run(self, job)
                 if job["state"] == "paused" or job["stop_requested"]:
                     break
@@ -3090,11 +3421,14 @@ class Tasks:
                 self.save(job)
                 self.workers.pop(job["id"], None)
                 self.forget_settled(job)
+                self.wake_scheduler()
 
     async def close(self):
         self.closing = True
         if self.outbox_worker:
             self.outbox_worker.cancel()
+        if self.wakeup_worker:
+            self.wakeup_worker.cancel()
         workers = [
             *self.workers.values(),
             *self.archive_workers.values(),
@@ -3107,6 +3441,7 @@ class Tasks:
         await asyncio.gather(
             *workers,
             *([self.outbox_worker] if self.outbox_worker else []),
+            *([self.wakeup_worker] if self.wakeup_worker else []),
             return_exceptions=True,
         )
         if self.local_jobs:

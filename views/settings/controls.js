@@ -95,7 +95,6 @@ function rowEditor(field, type, data, fetchServers, priceCatalog) {
   if (type === 'prices') header.append(node('strong', '倍率 / 上游来源'));
   header.append(node('span'));
   table.append(header);
-  const group = node('datalist'); group.id = 'allowed-groups';
   const defaultRoute = ['*', '*（默认通配）'];
   let servers = [defaultRoute];
   const rows = [];
@@ -123,7 +122,7 @@ function rowEditor(field, type, data, fetchServers, priceCatalog) {
       } else {
         control.value = values[i] || '';
         control.placeholder = heading;
-        if (type === 'routes') control.setAttribute('list', group.id);
+        if (type === 'routes') control.setAttribute('list', 'allowed-groups');
         if (type === 'prices' && i > 1) { control.type = 'number'; control.min = '0'; control.step = 'any'; }
       }
       control.oninput = update;
@@ -208,11 +207,6 @@ function rowEditor(field, type, data, fetchServers, priceCatalog) {
       finally { refresh.disabled = false; }
     });
     footer.append(refresh);
-    const allowed = field.form.elements.group_ids;
-    const populate = () => group.replaceChildren(...allowed.value.split(/\s+/).filter(Boolean).map(id => new Option(id, id)));
-    table.onfocusin = populate;
-    populate();
-    table.append(group);
   }
   table.append(rowBody, footer);
   label.append(table);
@@ -227,6 +221,35 @@ export function setupEditors(root, data, fetchServers, priceCatalog) {
     else tagEditor(textarea);
   }
   if (!data) return;
+  const offline = root.elements.host_offline_route;
+  const label = offline.closest('label');
+  label.dataset.editor = 'rows';
+  label.querySelector('.editor-table')?.remove();
+  const editor = node('div', null, 'editor-table');
+  const [current, id] = offline.value.trim().split(':GroupMessage:');
+  const platform = node('select');
+  platform.setAttribute('aria-label', 'B 失联通知平台');
+  const platforms = data.platforms.map(item => [item.id, `${item.name} · ${item.id}`]);
+  if (current && !platforms.some(([key]) => key === current)) platforms.push([current, `${current}（当前保存值）`]);
+  options(platform, [['', '平台'], ...platforms], current);
+  const group = node('input');
+  group.placeholder = '群号';
+  group.setAttribute('aria-label', 'B 失联通知群号');
+  group.setAttribute('list', 'allowed-groups');
+  group.value = id ?? '';
+  const allowed = node('datalist');
+  allowed.id = 'allowed-groups';
+  const populate = () => allowed.replaceChildren(...root.elements.group_ids.value.split(/\s+/).filter(Boolean).map(key => new Option(key, key)));
+  const update = () => {
+    const groupId = group.value.trim();
+    group.setCustomValidity(Boolean(platform.value) !== Boolean(groupId) ? '请同时选择平台和填写群号，或同时留空。' : '');
+    offline.value = platform.value && groupId ? `${platform.value}:GroupMessage:${groupId}` : '';
+  };
+  platform.oninput = group.oninput = update;
+  editor.append(platform, group, allowed);
+  label.append(editor);
+  root.elements.incident_routes.closest('label').onfocusin = editor.onfocusin = populate;
+  populate();
   let priceBindings;
   for (const [name, type] of [['incident_routes', 'routes'], ['model_prices', 'prices']]) {
     const field = root.elements[name];
