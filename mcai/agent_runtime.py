@@ -1184,8 +1184,8 @@ async def model_request(
             job,
             headline
             + "\n"
-            + f"暂停并保留进度：“/mcaipause {job['name']}”\n"
-            + f"停止任务：“/mcaistop {job['name']}”",
+            + f"暂停并保留进度：“/aipause {job['name']}”\n"
+            + f"停止任务：“/aistop {job['name']}”",
             job["admin"],
             identity="api-retry-" + state["id"],
         )

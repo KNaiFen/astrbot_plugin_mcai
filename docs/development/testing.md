@@ -92,8 +92,8 @@ tests/test_plan_continuation.py::test_one_approval_runs_three_observed_batches_w
 
 开展真实模型、本地 OneBot 与真实隔离 MC 服务端的端到端（E2E）实测时，遵守以下约定：
 
-- **禁用固定对话脚本，采用真实用户动态交互。** 不写死固定群聊脚本机械回放，而是向执行测试的代理提供明确目标、故障背景与验收准则，由其在真实流程中实时扮演管理员（及按需扮演普通群成员）逐条阅读 MCAI 的群回复，现场决定何时用 `/mcaisay` 插话纠偏、追问深挖、驳回或 `/mcaiapply` 批准方案；不向被测 Agent 剧透内部工具名或参数，同时顺带核验群消息与待批卡片是否保持通俗简明的人话风格。
-- **主模型上下文窗口默认使用真实生产口径 `272K`。** 常规真实端到端测试将主模型配置为 `max_context_tokens: 272000`，不用 40K/48K 这类生产不会配置的极短窗口代替常规联调；仅当专门压测小窗口压缩边界时才显式缩小窗口并在报告中注明。长程测试优先在现有隔离服副本上叠加多层真实疑难故障，并在途中不定时穿插 `/mcaisay` 拉伸上下文，考察长程记忆、来源隔离与缓存命中表现。
+- **禁用固定对话脚本，采用真实用户动态交互。** 不写死固定群聊脚本机械回放，而是向执行测试的代理提供明确目标、故障背景与验收准则，由其在真实流程中实时扮演管理员（及按需扮演普通群成员）逐条阅读 MCAI 的群回复，现场决定何时用 `/aisay` 插话纠偏、追问深挖、驳回或 `/aiapply` 批准方案；不向被测 Agent 剧透内部工具名或参数，同时顺带核验群消息与待批卡片是否保持通俗简明的人话风格。
+- **主模型上下文窗口默认使用真实生产口径 `272K`。** 常规真实端到端测试将主模型配置为 `max_context_tokens: 272000`，不用 40K/48K 这类生产不会配置的极短窗口代替常规联调；仅当专门压测小窗口压缩边界时才显式缩小窗口并在报告中注明。长程测试优先在现有隔离服副本上叠加多层真实疑难故障，并在途中不定时穿插 `/aisay` 拉伸上下文，考察长程记忆、来源隔离与缓存命中表现。
 - **API 持续自动重试窗口设为 10 分钟。** 隔离插件配置将 `model_failure_pause_minutes` 设为 `10`，让 MCAI 真实走满 10 分钟持续自动重试流程；只有连续失败满 10 分钟触发自动暂停才判定上游测试通道不可用，避免被短时 503 或代理抖动过早拦停。
 - **严格隔离、严禁泄露凭据与及时清场。** 开始前检查已有临时案例、目录和产物，优先复用只读素材（如 `runtime/test-servers/`，测试前后核对原始文件 SHA-256 零变动）；所有监听端口仅绑定 `127.0.0.1`，运行时规则须来自当前待测版本模板，严禁在日志、终端输出或报告中泄露任何 API Key、Token、密码或私有地址。每个案例结束后立即停止全部测试进程、确认端口释放并恢复 `%LOCALAPPDATA%\MCAI\host-location.json` 等外部指向，清理本次生成的无用环境、服副本、日志、缓存与临时构建产物，默认仅保留脱敏后的验证记录和最小必要证据，并核对磁盘占用与 `git status` 干净；确需暂留的大体积资料注明位置、用途和清理时机，用完即清理。保留项目内的回归测试及用户的数据、配置和存档。
 
@@ -128,7 +128,7 @@ tests/test_plan_continuation.py::test_one_approval_runs_three_observed_batches_w
 | 配置生命周期与主机退出 | 实例热重载、待生效字段、拒绝活动改名、配置版本、留证容量、BAT 重启和停服监听、B 退出时已接受操作结算、断线保留窗口配置 | `test_configuration_lifecycle.py`、`test_terminal_isolation.py` |
 | 留证、主动告警与附件 | 故障控制台、旧事件导入、附件身份与 gzip 分块、容量淘汰、B 失联、通知游标、窗口／磁盘／性能告警、另卷备份和过期活跃状态清理 | `test_incidents.py`、`test_alerts.py` |
 | 定时维护与数据管理 | 计划审核、时段恢复、在线备份恢复保存、保留份数、任务清理保护、数据库压缩和按月日志清理 | `test_schedules.py`、`test_data_maintenance.py` |
-| 只读群命令与群附件 | 实例和 Probe 状态、问答权限及独立后台任务、`/mcaiask` 主备切换与冷却共享、`nbt_scan`后台跟踪与结束取消、附件来源和大小限制、引用身份、图片识别主备切换与仅传文字 | `test_readonly_commands.py`、`test_group_attachments.py` |
+| 只读群命令与群附件 | 实例和 Probe 状态、问答权限及独立后台任务、`/aiask` 主备切换与冷却共享、`nbt_scan`后台跟踪与结束取消、附件来源和大小限制、引用身份、图片识别主备切换与仅传文字 | `test_readonly_commands.py`、`test_group_attachments.py` |
 | 模型恢复、用量及结果完整性 | 启动恢复、长输入预算与归档主备切换重试、持续重试与主备自动切换／冷却探测／双挂告警／超时暂停续接／异构协议兼容、审核主备切换与协议错隔离、主请求和审核拒绝未完成输出、任务与每日用量、费用估算和上限续期 | `test_continuous_api_retry.py`、`test_model_request_integrity.py`、`test_model_usage.py`、`test_model_recovery_summary.py` |
 | 审核材料与历史证据 | 原始记录续读、容量收缩、反馈使旧提案失效、脚本依赖与恢复材料、范围去重及归档原文回填 | `test_review_contract.py`、`test_review_material_contract.py` |
 | 复合排障与回放 | 交错函数项、崩溃日志、错抄证据和审核降级贯穿批准与流式归档；输出截断后从 SQLite 修复工具配对；远程检查点预算与跨模型去密文；续批的审核流超时、并行工具和缓存用量；只读问答从限流与进度输出续接；WAL 写入期间导出诊断 | `test_mcai_workflow.py`、`test_model_request_integrity.py`、`test_model_recovery_summary.py`、`api_compatibility.py`、`test_plan_continuation.py`、`test_readonly_commands.py`、`test_tracing.py` |

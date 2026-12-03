@@ -1,4 +1,14 @@
-# 0.22.10 发布说明
+# 0.22.11 发布说明
+
+0.22.11 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次改动同时涉及 **A 端（AstrBot 插件）** 与 **B 端（Windows 主机）**，请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B；已有托管窗口 `mcai tm` 若已升级至 `0.22.10` 无需重启，随 B 包提供的 Probe 0.6.0 构建与 `0.22.3` 相同，已安装同构建的服无需替换 Probe JAR。升级不会自动覆盖已有运行时规则，本次 `AGENTS.md` 模板将群指令示例更新为 `/ai...`，建议升级后在「MCAI 设置 → 运行时规则」对比并按需合并（见[运行时规则](configuration.md#运行时规则)）。下载及校验见 [GitHub Release v0.22.11](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.11)。
+
+| 模块 | 主要更新与修复（`912cab3..f1b14cb`） |
+|---|---|
+| 群指令前缀切换为 `/ai` 与 `/ai` 帮助别名 | 全部 18 个群指令主前缀切换为 `/ai…`（`/aihelp`、`/ainew`、`/airun`、`/aisay`、`/aiapply`、`/aiserver`、`/aiask`、`/aicmd`、`/aiswitch`、`/aischedule` 等），保留旧版 `/mcai…` 作为兼容别名过渡，帮助文本、交互提示、设置页、`AGENTS.md` 模板与文档统一改为新前缀示例；新增裸 `/ai` 等价于 `/aihelp`（兼容自定义唤醒前缀与 `@Bot ai`），不拦截带普通参数的 `/ai …` 与 `/aichat`／`/airplane` 等非 MCAI 消息，并同步完善新旧前缀拼错、双斜杠与大小写提示，详见[常用群指令](../../README.md#常用群指令) |
+| 3 位短码与极简批准流程 | 待批方案短码由 6／8 位精简为 3 位大写十六进制（如 `9F2`，输入不区分大小写，生成时确定性避开本任务历史短码、同群活跃待批短码与同群活跃任务名，兼容升级前残留的 6／8 位短码）；`/ainew` 与 `/airun` 统一直接展示并支持 `/aiapply 短码`（兼容 `/aiapply 任务名 短码` 兜底，误发已失效旧短码时仍精准提示并附最新方案与新短码）；当本群进行中任务恰好仅有 1 个待批准方案且为 `/airun` 快通道时，管理员可直接发送无参数 `/aiapply` 免输短码批准（常规任务、无待批或多待批时均拒绝并列出指引），详见[任务、批准与停止](operations.md#任务批准与停止)与[目标与任务状态](../design/storage-and-recovery.md#目标与任务状态) |
+| `/aicmd` 换行写法与前导 `/` 兼容 | `/aicmd` 支持首行 `/aicmd 实例ID`、第二行写单行 MC 命令的换行写法（同时兼容单行 `/aicmd 实例ID 命令`），仍严格拒绝多行多条命令与控制字符；A/B 共用校验自动剥离命令前导 `/`（如 `/spark tps` 规范为 `spark tps` 后再写入托管控制台，兼容游戏内命令复制习惯并保证回显过滤一致），停服与重启类命令继续拦截并提示改用 `/aiswitch`，详见[任务、批准与停止](operations.md#任务批准与停止) |
+
+## 0.22.10 发布说明
 
 0.22.10 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次改动同时涉及 **A 端（AstrBot 插件）** 与 **B 端（Windows 主机及托管窗口 `mcai tm`）**，请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B；如需生效「停服空闲后关闭托管窗口不报掉线」的退出终态同步，请在合适时机重启已有托管窗口。随 B 包提供的 Probe 0.6.0 构建与 `0.22.3` 相同，已安装同构建的服无需替换 Probe JAR。升级不会自动覆盖已有运行时规则，本次 `AGENTS.md` 模板补充了 `mc_sleep` 定时复查指引，建议升级后在「MCAI 设置 → 运行时规则」对比并按需合并（见[运行时规则](configuration.md#运行时规则)）。下载及校验见 [GitHub Release v0.22.10](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.10)。
 

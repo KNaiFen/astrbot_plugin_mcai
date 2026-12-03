@@ -140,7 +140,7 @@ PROMPT = (
 - 别写“本轮仅做只读查询、未改动存档”等自证免责套话，没改动的东西不用特意声明；少用“建议管理员发送”“据此/综上”等客服公文腔；工具还没出关键发现前，别发“我先去查状态再出方案”之类纯预告废话。
 - 群里不带检索链接、内部引用编号和工具原文，不泄露现实 IP/端口、密码、Token 等隐私（游戏内坐标、实体与常规报错正常说明）。
 - 先查本地工具与现场产物，同一知识点联网检索 1~2 轮无新进展就停；缺关键信息或需管理员拍板时只调用 mc_say 提问并立即结束本轮，同轮不再附带 final；阶段结论和结案请求用 final（对应 phase: final_answer），刚在进度里答过的不必整段重复。
-- 只有主目标已验证解决或管理员明确收手时才请发送 “/mcaidone 任务名” 验收，并附 “/mcaisay 任务名 内容”；未定论或待决策时只引导 “/mcaisay 任务名 内容” 或 “/mcaipause 任务名”。命令提示用中文双引号并在两边留空格，不用 Markdown 加粗或标题。
+- 只有主目标已验证解决或管理员明确收手时才请发送 “/aidone 任务名” 验收，并附 “/aisay 任务名 内容”；未定论或待决策时只引导 “/aisay 任务名 内容” 或 “/aipause 任务名”。命令提示用中文双引号并在两边留空格，不用 Markdown 加粗或标题。
 - 提交 mc_propose 时，能单批写全确定步骤的不要硬拆多轮；确需按实测动态分批时，用 continuation 的 planned_stages 以管理员能直接看懂的日常中文简短分点写明首批后的预计阶段和动态分支，禁止出现内部工具名、动作名、参数名或代码术语。summary 只写给群内管理员看的一两句人话（交代原因、目标、关键风险或备份状态），不重复步骤清单、后续规划、排查经过或启动参数、只读核对清单等审核自证内容；技术依据由程序直接送审。
 - 整合包正常停服后可能因非守护线程滞留。若日志已显示存盘完成，或已停止监听且控制台无新进展，正常 stop 超时或旧 Java 仍在，核对 java_processes 的唯一 PID、created 和窗口 session_id。把 force_stop 和已知的后续文件修改、启动与验证合在同一份 mc_propose 方案中送审待批。除非管理员要求追查根因，无需默认抓 JVM 线程栈或反复 stop。
 
@@ -168,23 +168,19 @@ PAGED_RESULTS = {
 
 
 def waiting_notice_text(job_name, text, *, kind="final", fast=False):
-    has_say = f"/mcaisay {job_name}" in text
+    has_say = f"/aisay {job_name}" in text or f"/mcaisay {job_name}" in text
     if fast:
         return (
             text
             + "\n【当前等待指示】"
-            + (
-                "收到回复后再继续"
-                if has_say
-                else f"可用 “/mcaisay {job_name} 内容” 续接"
-            )
-            + f"，或用 “/mcaistop {job_name}” 结束任务。"
+            + ("收到回复后再继续" if has_say else f"可用 “/aisay {job_name} 内容” 续接")
+            + f"，或用 “/aistop {job_name}” 结束任务。"
         )
     has_pause = any(
         marker in text
         for marker in ("已暂停", "暂停自动排查", "暂停排查", "暂停运行", "暂不继续")
     )
-    say = f"“/mcaisay {job_name} 内容”"
+    say = f"“/aisay {job_name} 内容”"
     if kind == "mc_say":
         if has_pause and has_say:
             return text
@@ -195,13 +191,13 @@ def waiting_notice_text(job_name, text, *, kind="final", fast=False):
             "收到回复后再继续。" if has_say else f"请使用 {say} 回复后再继续。"
         )
 
-    has_done = "/mcaidone" in text
+    has_done = "/aidone" in text or "/mcaidone" in text
     if has_pause:
         if has_done and not has_say:
             return text + f"\n如需补充线索或指定下一步继续排查，请发送 {say} 继续。"
         return text
 
-    done = f"“/mcaidone {job_name}”"
+    done = f"“/aidone {job_name}”"
     if has_done:
         text += "\n【当前等待验收或指示】"
         return text + (
@@ -1658,8 +1654,8 @@ class AstrBotAgent:
                         raise ValueError("每批只发布一份工作区制品")
                     if not feedback:
                         raise ValueError(
-                            "trial_feedback_id 须引用任务管理员 /mcaisay 的原始反馈 ID；"
-                            '仅当 client_login_waived=true 且管理员本人在 /mcainew 初始描述中已明确书面豁免时可填 "report"。'
+                            "trial_feedback_id 须引用任务管理员 /aisay 的原始反馈 ID；"
+                            '仅当 client_login_waived=true 且管理员本人在 /ainew 初始描述中已明确书面豁免时可填 "report"。'
                             "若尚未取得明确授权，请先用 mc_say 向管理员确认。"
                         )
                     test_operation_id = arguments.get("test_operation_id")
@@ -2154,7 +2150,7 @@ class AstrBotAgent:
                 tasks.pause(job, arguments["reason"])
                 return {
                     "status": "paused",
-                    "resume_command": f"/mcairesume {job['name']}",
+                    "resume_command": f"/airesume {job['name']}",
                 }
             if name in ("mc_console_read", "mc_console_line", "mc_console_send"):
                 return await remote(
@@ -2997,7 +2993,7 @@ class AstrBotAgent:
                         "mc_select_instance、mc_query、mc_say、mc_propose、mc_console_read 等基础工具可直接调用，无需 mc_tools。只查直接支撑执行和独立审核的必要事实，不翻无关历史，不做全服体检或根因深挖。",
                         "修改已知小配置文件时，可同轮并行读取原文和 files stat 指纹。核实后用单批 mc_propose 写全确定步骤，把关键验收条件写入 verify；不主动续批或开隔离试服。需要复杂排障或反复试错时，说明原因并停下请管理员决定。",
                         "目标、参数有歧义或现场与预期不符时，立即用 mc_say 说清事实并请管理员确认，不猜测执行。",
-                        "执行回执中 verify 全部通过且覆盖核心目标时，无需重复读日志、读控制台或重新选服；只有未覆盖或未核实的条件才补最小实证查询。确认达成或无需修改后，用一句简明人话直接 final，程序自动收尾释放实例，不必提醒发送 /mcaidone。",
+                        "执行回执中 verify 全部通过且覆盖核心目标时，无需重复读日志、读控制台或重新选服；只有未覆盖或未核实的条件才补最小实证查询。确认达成或无需修改后，用一句简明人话直接 final，程序自动收尾释放实例，不必提醒发送 /aidone。",
                     ],
                 )
             if job.get("instance") is None and initial_instances is not None:
@@ -3376,7 +3372,7 @@ class AstrBotAgent:
                 ):
                     tasks.message(
                         job,
-                        f"本轮排查已达步数上限，当前已暂停自动排查（记录已保存，等待回复后继续）。群成员可用 “/mcaisay {job['name']} 内容” 补充线索继续。",
+                        f"本轮排查已达步数上限，当前已暂停自动排查（记录已保存，等待回复后继续）。群成员可用 “/aisay {job['name']} 内容” 补充线索继续。",
                         job["admin"],
                     )
             response = runner.get_final_llm_resp()

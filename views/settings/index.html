@@ -168,11 +168,11 @@
               <div id="cyber-backup-capabilities" aria-live="polite"></div>
             </div>
             <div class="sub-block">
-              <h3 class="group-title">快通道（/mcairun）</h3>
+              <h3 class="group-title">快通道（/airun）</h3>
               <div class="setting-group">
                 <label>快通道思考强度<input name="fast_reasoning_effort" list="efforts" placeholder="留空沿用排障思考强度"></label>
               </div>
-              <p class="hint">仅作用于 /mcairun 快通道主模型请求；留空沿用当前槽位的排障思考强度，独立审核仍使用审核思考强度。</p>
+              <p class="hint">仅作用于 /airun 快通道主模型请求；留空沿用当前槽位的排障思考强度，独立审核仍使用审核思考强度。</p>
             </div>
             <details class="instance-advanced">
               <summary>A 端高级设置</summary>
@@ -239,7 +239,7 @@
             </div>
             <h3 class="group-title">只读问答与群回复</h3>
             <div class="setting-group">
-              <label class="toggle"><input type="checkbox" name="allow_member_ask">允许群成员使用 /mcaiask</label>
+              <label class="toggle"><input type="checkbox" name="allow_member_ask">允许群成员使用 /aiask</label>
               <label>群成员问答冷却秒数<input type="number" name="member_ask_cooldown_seconds" min="0" step="1" value="300"></label>
               <label>只读问答最多模型步数<input type="number" name="ask_max_steps" min="1" max="200" step="1" value="10" required></label>
               <label>只读问答超时秒数<input type="number" name="ask_timeout_seconds" min="1" step="1" value="180" required></label>

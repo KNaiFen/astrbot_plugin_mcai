@@ -8,11 +8,11 @@ A的任务保存群、名称、发起管理员、问题、反馈、对话、方�
 
 在 SQLite 的 `records` 表中，`task` 保存任务状态和元数据，`task_messages` 按同一任务编号保存完整对话数组。状态保存只写 `task`；对话变化时，两条记录在同一事务提交。上下文压缩仍可整份替换对话。加载和诊断导出会合并两条记录；若旧任务还将对话内嵌在 `task` 中，就使用内嵌对话，等这项任务下次保存时再拆分。升级无需批量迁移数据库。
 
-待批准方案存入 `plan`。提案 ID 优先使用持久工具调用 ID；短码取该 ID 的 SHA-256 前六位大写十六进制，与同任务上一方案短码相同时取前八位。上一个提案的 ID 和短码随任务保存，重载或恢复同一提案时保留原短码。A 按当前待批准方案比对 `/mcaiapply 任务名 短码`，不区分大小写，批准人及时间随操作排队写入 `approval`，并记录 `plan_approved`。短码不参与审核参数哈希，也不发送给 B。
+待批准方案存入 `plan`。提案 ID 优先使用持久工具调用 ID；短码默认取该 ID 的 SHA-256 前 3 位大写十六进制，并在生成时确定性避开本任务历史短码、同群其他待批短码与同群活跃任务名（冲突时按带序号的哈希继续取 3 位，极端耗尽时退回 6 位）。上一个提案的 ID 和短码随任务保存，重载或恢复同一提案时保留原短码。A 按当前待批准方案比对 `/aiapply 短码`（也兼容 `/aiapply 任务名 短码`），不区分大小写，批准人及时间随操作排队写入 `approval`，并记录 `plan_approved`。短码不参与审核参数哈希，也不发送给 B。
 
-`/mcaiapply 短码` 在当前群的待批方案中查找，支持两种任务模式；只匹配一项才批准，碰撞时提示带任务名。`/mcairun` 的待批卡片优先显示短码用法，`/mcainew` 保留原显示。
+`/aiapply 短码` 在当前群的待批方案中查找，`/ainew` 与 `/airun` 统一直接显示并支持 `/aiapply 短码`（旧短码回查会提示已失效并附当前方案；仅匹配一项才批准，罕见重码时提示带任务名）。无参数的 `/aiapply` 仅在本群所有进行中任务恰好只有 1 个待批准方案且该任务为 `/airun` 快通道时直接批准；常规任务、无待批或多个待批时均拒绝并给出明确指引。
 
-`/mcairun` 保存 `mode=fast`，按群持久化递增短名 `rN` 并避开进行中的同名任务。快通道选服后不自动展开历史经验，精简指引只放入动态运行状态，沿用常规任务的静态提示与工具；主模型思考强度可通过 `fast_reasoning_effort` 单独配置（留空沿用当前槽位思考强度，独立审核不变）。没有待批或执行中的方案、失败操作、待办、后台工作或试服状态时，明确的最终答复会进入 `done / manual_close`；程序沿用取消收尾流程，释放后合并发送答复和结束通知，生成任务简介但不归档经验。提问、失败、等待批准或暂停时保留任务，以短名继续补充或中止。任务看板可按「快通道」筛选；诊断列表的任务字段不变。
+`/airun` 保存 `mode=fast`，按群持久化递增短名 `rN` 并避开进行中的同名任务。快通道选服后不自动展开历史经验，精简指引只放入动态运行状态，沿用常规任务的静态提示与工具；主模型思考强度可通过 `fast_reasoning_effort` 单独配置（留空沿用当前槽位思考强度，独立审核不变）。没有待批或执行中的方案、失败操作、待办、后台工作或试服状态时，明确的最终答复会进入 `done / manual_close`；程序沿用取消收尾流程，释放后合并发送答复和结束通知，生成任务简介但不归档经验。提问、失败、等待批准或暂停时保留任务，以短名继续补充或中止。任务看板可按「快通道」筛选；诊断列表的任务字段不变。
 
 多轮方案使用任务JSON中的`approved_plan`保存批准快照、身份哈希、批准时间及执行状态，批准人和短码保存在快照之外。方案原文不随模型摘要或续批改变；当前批次仍为applied_plan/operation，结果沿用repairs并记录批准人。各批次独立持久化操作编号后才执行。续批排队后工具结果尚未保存时重载，先结算原批次，再恢复原工具结果，不重新排队。
 
@@ -37,19 +37,19 @@ A的任务保存群、名称、发起管理员、问题、反馈、对话、方�
 
 | 标志 | 写入、清除与检查 |
 |---|---|
-| `plan` | `Tasks.propose` 写入，短码为 6 或 8 位大写十六进制。补充反馈、纠正目标、`queue_apply`、`stop` 或工作循环清空。检查：有方案必须有合法短码，且不与 `applying` 同时存在。 |
+| `plan` | `Tasks.propose` 写入，新短码为 3 位大写十六进制（兼容读取升级前残留的 6/8 位十六进制）。补充反馈、纠正目标、`queue_apply`、`stop` 或工作循环清空。检查：有方案必须有合法短码，且不与 `applying` 同时存在。 |
 | `wakeup`、`wakeup_streak` | 单个预约与连续自动唤醒次数随任务落盘。预约仅能存在于无待批方案的 `waiting`，须有工具调用编号、原因、模式和有效的目标时间。到点移除预约、累加次数并追加系统事件。反馈、暂停、停止或开始提案时取消预约。管理员补充、批准、续接或立即唤醒会清零次数。 |
 | `operation`、`applied_plan` | `queue_apply` 同时写入，与 `applying` 一起保存；`resume` 沿用原编号。批次正常结算、`AstrBotAgent.prepare_apply` 预检拒绝或任务取消结算时清空当前 `operation`；`applied_plan` 保留到下一批覆盖。 |
 | `approved_plan.status` | `approve` 将多轮方案置为 `active`。`end_plan` 改为 `invalidated`、`replaced`、`completed`、`stopped` 或 `failed`，不删记录。检查只约束上述值；`require_plan` 在使用时核对快照目标和摘要。 |
 | `repair_submitted` | 创建时为假；`Tasks.run` 在准备通过、调用 B 前置真。置真后保留并阻止改绑，不能单凭此字段认定 B 已接收，也不能反推记录一定有目录。 |
-| `report`、`admin_report` | `report` 保留创建时的完整描述（含引用和创建者补充）。含引用的新任务另存创建者亲自输入的原文 `admin_report`（可能为空）；发布免真人测试的审核只把这段原文作为初始授权凭据。旧引用任务缺该字段时须用管理员 `/mcaisay` 确认。 |
+| `report`、`admin_report` | `report` 保留创建时的完整描述（含引用和创建者补充）。含引用的新任务另存创建者亲自输入的原文 `admin_report`（可能为空）；发布免真人测试的审核只把这段原文作为初始授权凭据。旧引用任务缺该字段时须用管理员 `/aisay` 确认。 |
 | `trial`、`trial_required`、`trial_published`、`trial_release_waived` | `AstrBotAgent` 的 `mc_say(test_operation_id)` 写入或更新试玩邀请；试服安装工作区制品后 `Tasks.run` 置 `trial_required`，正式发布成功后保存 `trial_published` 的批次编号；仅试服验证结案时 `finish_plan` 写入并持久化任务管理员的 `trial_release_waived`（`feedback_id`、`by`），正式发布入队时清除。它们不因清理而删除。检查：已发布必须有 `trial` 或 `trial_required`。 |
 | `release_checkpoint` | 核对试玩反馈和批准后，发送前记录 `prepared`、完整请求及 B 操作库标识；取得 B 的原操作记录后才标 `accepted`。续接先查原编号；只有同库明确无记录、请求未变、批准及试玩反馈仍有效且未请求停止，才以原编号补交。未知时暂停并保留；旧记录若缺同库证据只查不补。必须有 `applied_plan.trial_release`。 |
 | `cancel_pending`、`cancel_request` | `stop` 将 `stop_requested` 与 `cancel_pending` 同时置真；修复中提示当前步骤结束后停止。工作循环在调用 B 前保存 `cancel_request`；重载沿用原编号。B 结算本任务已提交的修复和后台工作后，A 保存终态、清空当前 `operation`、同步释放正式服占用，然后清理试服并通知。取消失败时保留占用并通知管理员。两者出现时都要求 `stop_requested`。 |
 | `cleanup.pending` | 已正式发布的任务验收时记录发布编号；含试服的任务中止或仅试服结案时，在取消结算后记下原因 `aborted` 或 `release_waived`。B 先处理试服和暂存，再由 A 清理本地工作区和制品并结算。失败保留清理编号与错误，重载或下次绑定时重试。 |
 | `pause_after_operation`、`pause_reason` | `pause_requested` 在批次执行期间设置前者；`run` 正常结算后取出并调用 `pause` 写入后者。预检拒绝或提前中止不走正常清理。`resume` 先写审计，成功后才取出原因；写入失败时任务保持暂停并报告错误。停止任务不会清除原因。 |
 | `model_retry` | `agent_runtime.model_request` 写入重试与主备切换进度（含当前槽位、是否处于 `cyber` 退避通道、Cyber 风控已耗尽槽位、槽位失败计数与轮次），在成功、部分失败结算或缩小上下文并重发时清除；审核失效、新反馈或显式续接也可能清除。暂停、停止或归档重载时可保留。 |
-| `cyber_fallback` | 任务内任一环节在 `cyber_fallback_action=fallback` 且已配置 `cyber_provider_id` 时命中上游 Cyber 安全风控后持久化置真；该任务后续所有模型请求（主排障、上下文压缩、独立审核、审核历史压缩、验收归档、`/mcaisay` 图片识别及 `/mcairesume` 与插件重载恢复）直接沿用独立 Cyber 主／备退避通道（独立审核优先使用单独配置的 Cyber 审核主／备模型与独立审核思考强度，未配置时默认沿用 Cyber 退避主／备模型）直到结案，不影响其他任务。若管理员随后切回 `pause` 或清空 `cyber_provider_id`，不再访问空退避槽。 |
+| `cyber_fallback` | 任务内任一环节在 `cyber_fallback_action=fallback` 且已配置 `cyber_provider_id` 时命中上游 Cyber 安全风控后持久化置真；该任务后续所有模型请求（主排障、上下文压缩、独立审核、审核历史压缩、验收归档、`/aisay` 图片识别及 `/airesume` 与插件重载恢复）直接沿用独立 Cyber 主／备退避通道（独立审核优先使用单独配置的 Cyber 审核主／备模型与独立审核思考强度，未配置时默认沿用 Cyber 退避主／备模型）直到结案，不影响其他任务。若管理员随后切回 `pause` 或清空 `cyber_provider_id`，不再访问空退避槽。 |
 | `archive_state` | 验收任务的取消结算后有目录且能总结时，`Tasks.run` 写 `pending`；`archive` 保存有效总结后改 `ready`，经验落盘后改 `completed`，失败保留原值。 |
 | `selection_cleanup` | `select_instance` 在改绑前保存原目标的取消编号。原取消返回后，在锁内清除此检查点并重新核对目标；远端失败或中断时保留，直到按原请求结算。 |
 
@@ -71,7 +71,7 @@ A的任务保存群、名称、发起管理员、问题、反馈、对话、方�
 
 A向B提交 `/operations/{id}`，B先持久化再执行。同编号同请求返回原记录，不同参数冲突；响应丢失后重连使用同编号，不生成第二个进程或修复。
 
-`/mcaicmd` 与 `/mcaiswitch` 是管理员显式人工直控。`/mcaicmd` 用 `console_command` 在同一实例锁下发送一条命令，按原编号等待同步结果；无法确认时返回原编号供核对，不自动重发。AI 发起的正式服只读控制台诊断仍由独立审核通过即执行，修改提案仍须独立审核和管理员批准；隔离试服白名单只读批次仍可直通。
+`/aicmd` 与 `/aiswitch` 是管理员显式人工直控。`/aicmd` 用 `console_command` 在同一实例锁下发送一条命令，按原编号等待同步结果；无法确认时返回原编号供核对，不自动重发。AI 发起的正式服只读控制台诊断仍由独立审核通过即执行，修改提案仍须独立审核和管理员批准；隔离试服白名单只读批次仍可直通。
 
 B 主进程执行辅助进程回调时，除关闭时的协程取消外，异常均回复给辅助进程，原操作按失败结算并释放实例锁。备份空间预检或修复前置回调在停服或执行步骤前失败，标记 `execution_state=not_executed`；一旦发出试服停止请求，后续失败保留已知的试服状态，不标记为未执行。
 
@@ -115,7 +115,7 @@ Responses 启用远程压缩时，达到水位后优先压缩受保护尾部前�
 
 排障与独立审核通过统一的 `ModelFailover` 各自维护独立的主／备提供商解析与冷却驻留窗口（进程内按 `(主 ID, 备 ID)` 隔离；未配置备用时完全沿用单 API 行为）。配置备用后：当前通道在普通可重试错误下连续失败 3 次（2／5 秒退避后立即切槽），或遇到 401、非特性拦截的 403、明确额度耗尽的 429、404 及模型不存在／密钥无效类配置错误时立即切到另一通道；内容过滤、输出截断、本地用量写入失败、一般 400／422 参数错误及审核 `ReviewProtocolError` 均不触发主备切换。备用请求成功不发群告警，记录 `active_provider_id`/`active_provider_slot` 与本地日志，并开启 `backup_cooldown_minutes` 冷却驻留（窗口内不再顺延）；驻留到期后先以单次探测尝试主 API，成功则清冷却切回主，临时失败则立即切回备用并续期冷却。主备通道均失败时发出一次合并群告警（同阶段 15 分钟限频），随后按轮间退避（主备均为配置／认证／额度问题等待 300 秒，429 按限流退避，其余按 10／20／30 秒）主备轮流重试。跨异构提供商（如 Responses ↔ Chat）切换时，备用通道的特性降级标记隔离保存在 `backup_provider_flags`，加密推理密文按 `reasoning_identity` 仅对不匹配提供商在发送视图跳过而不改动存储历史，不匹配的远程压缩检查点由 `fit_history` 自动还原原文。
 
-`model_retry` 保存轮次、阶段、总尝试、当前通道与槽位失败状态、连续失败计数和起点、错误类别、下次重试时间及通知标记。插件重载沿原轮次继续；成功清除记录，上下文缩减或用户反馈改变输入时开始新轮次。认证、权限和额度错误在单 API 模式下首次出现提醒，普通错误在第三次失败提醒；配置备用后仅在主备均失败时提醒。使用持久化发件箱及轮次 ID 去重，正文只含阶段、错误类别及控制命令。配置自动暂停后，重试等待期间达到连续失败时限便暂停，续接保留该轮输入和编号，重置等待、连续失败计时并优先切回主 API；已有反馈仍优先。管理员手动暂停／停止取消当前模型协程及退避，已提交修复保持原安全步骤行为。审核协议非法输出（`ReviewProtocolError`）仍在当前审核模型最多 3 次、不切备；`/mcaiask`、验收归档与群图片识别共享主角色 `ModelFailover` 冷却并采用有界每通道重试（不触发任务暂停或群告警）。
+`model_retry` 保存轮次、阶段、总尝试、当前通道与槽位失败状态、连续失败计数和起点、错误类别、下次重试时间及通知标记。插件重载沿原轮次继续；成功清除记录，上下文缩减或用户反馈改变输入时开始新轮次。认证、权限和额度错误在单 API 模式下首次出现提醒，普通错误在第三次失败提醒；配置备用后仅在主备均失败时提醒。使用持久化发件箱及轮次 ID 去重，正文只含阶段、错误类别及控制命令。配置自动暂停后，重试等待期间达到连续失败时限便暂停，续接保留该轮输入和编号，重置等待、连续失败计时并优先切回主 API；已有反馈仍优先。管理员手动暂停／停止取消当前模型协程及退避，已提交修复保持原安全步骤行为。审核协议非法输出（`ReviewProtocolError`）仍在当前审核模型最多 3 次、不切备；`/aiask`、验收归档与群图片识别共享主角色 `ModelFailover` 冷却并采用有界每通道重试（不触发任务暂停或群告警）。
 
 模型用量在私有 API 追踪边界按请求结束记一次，流式采用最终返回的用量；正常响应、失败和取消无重复记账。每日总量按 A 的本地日期、提供商和模型汇总；同一 SQLite 事务还更新任务的用途明细或非任务日汇总。设置页汇总最近 30 天的日用量，任务明细单独读取。独立搜索和能力测试也通过该边界。缺少用量和缺少缓存命中各自计数。本地用量写入失败时保留追踪并停止该任务的模型重试，避免对同一请求再次计费。
 
@@ -123,7 +123,7 @@ Responses 启用远程压缩时，达到水位后优先压缩受保护尾部前�
 
 主模型、独立审核和验收归档都在接纳结果前检查原始完成状态：Responses 须为 `completed`，函数调用项如带 `status` 也须为 `completed`；Chat 主请求允许 `stop`／`tool_calls`／`function_call`，摘要仅允许 `stop`。达到输出上限（`max_output_tokens`／`length`）、被内容过滤（`content_filter`）、收到结构化拒答（`refusal`）或无工具纯文本命中上游 Cyber 屏蔽提示时，不在同一请求上反复重发或进入慢重试，也不准备工具调用、形成审核决定或写入经验。明确拒答不能作为压缩或验收摘要。归档对这类未完成输出及 403 等永久错误提前结束，其他临时错误（限流、过载等）仍沿既定退避处理。
 
-命中上游网络安全／内容策略风控拦截时，按 `cyber_fallback_action` 统一收口且不切往正常备用模型。检测采用“结构化错误码优先 + 文案兜底 + HTTP 200 软拦截”三层识别：在异常通道（`None`／`400`／`403`／`422`，含流式 SSE `event: error`／`response.failed`，且在 `feature_blocked`／`compaction_unsupported`／`slow_api_error` 中显式排除以防误分类）优先提取 `error.code`／`innererror.code`／`codex_error_info` 及 Responses 流式失败码，命中 `cyber_policy`、`cybersecurity_risk`、`invalid_prompt`、`content_policy_violation`、`content_filter`、`ResponsibleAIPolicyViolation` 或官方 Cyber／Daybreak／Usage Policy 拦截文案即判定触发；在 HTTP 200 响应通道命中 `content_filter`、结构化 `refusal` 块或官方 Cyber 屏蔽文案（`ModelRefusalError`）同样纳入统一收口（严格排除 429 限流、5xx 过载与常规 401／403 认证权限错误）。策略默认 `pause`（或未配置 `cyber_provider_id`）零重试立即暂停任务并 `@job["admin"]`（验收归档、`/mcaiask`、群图片识别则停止重试并发出明确中文通知）；选择 `fallback` 时，任务级路径持久化 `job["cyber_fallback"] = True`、发送去重群通知并立即切换至统一的独立 `cyber_failover`（Cyber 主／备共享 `backup_cooldown_minutes`），Cyber 通道内再次命中风控时记入 `cyber_risk_exhausted` 并切向另一未命中 Cyber 槽（再发一次去重群通知），全部可用 Cyber 槽均命中则立即暂停／停止，严禁无限重试；Cyber 通道内遇到普通 429／5xx／认证等错误则完整沿用 `cyber_failover` 内部主备容错与退避机制。跨异构切换时，所有非正常主槽（含 Cyber 主／备）的特性降级标记一律隔离写入 `backup_provider_flags[provider_id]`；子流程（`fit_history`、`compact_feedback`）期间激活 `cyber_fallback` 时外层立即感知切换并重建带前置提示词的请求。`/mcaiask` 仅在单次问答会话内粘性切入 Cyber 并在答复开头附通知，群图片识别按实际槽位校验能力缓存（`latest`／`backup_latest`／`cyber_primary_latest`／`cyber_backup_latest`）并通过回复列表直达通知；Cyber 主／备模型在设置页支持分别独立执行 6 项能力测试（`cyber_primary`／`cyber_backup`），不改动主模型开关。独立搜索 `alpha/search` 不纳入 Cyber 退避。
+命中上游网络安全／内容策略风控拦截时，按 `cyber_fallback_action` 统一收口且不切往正常备用模型。检测采用“结构化错误码优先 + 文案兜底 + HTTP 200 软拦截”三层识别：在异常通道（`None`／`400`／`403`／`422`，含流式 SSE `event: error`／`response.failed`，且在 `feature_blocked`／`compaction_unsupported`／`slow_api_error` 中显式排除以防误分类）优先提取 `error.code`／`innererror.code`／`codex_error_info` 及 Responses 流式失败码，命中 `cyber_policy`、`cybersecurity_risk`、`invalid_prompt`、`content_policy_violation`、`content_filter`、`ResponsibleAIPolicyViolation` 或官方 Cyber／Daybreak／Usage Policy 拦截文案即判定触发；在 HTTP 200 响应通道命中 `content_filter`、结构化 `refusal` 块或官方 Cyber 屏蔽文案（`ModelRefusalError`）同样纳入统一收口（严格排除 429 限流、5xx 过载与常规 401／403 认证权限错误）。策略默认 `pause`（或未配置 `cyber_provider_id`）零重试立即暂停任务并 `@job["admin"]`（验收归档、`/aiask`、群图片识别则停止重试并发出明确中文通知）；选择 `fallback` 时，任务级路径持久化 `job["cyber_fallback"] = True`、发送去重群通知并立即切换至统一的独立 `cyber_failover`（Cyber 主／备共享 `backup_cooldown_minutes`），Cyber 通道内再次命中风控时记入 `cyber_risk_exhausted` 并切向另一未命中 Cyber 槽（再发一次去重群通知），全部可用 Cyber 槽均命中则立即暂停／停止，严禁无限重试；Cyber 通道内遇到普通 429／5xx／认证等错误则完整沿用 `cyber_failover` 内部主备容错与退避机制。跨异构切换时，所有非正常主槽（含 Cyber 主／备）的特性降级标记一律隔离写入 `backup_provider_flags[provider_id]`；子流程（`fit_history`、`compact_feedback`）期间激活 `cyber_fallback` 时外层立即感知切换并重建带前置提示词的请求。`/aiask` 仅在单次问答会话内粘性切入 Cyber 并在答复开头附通知，群图片识别按实际槽位校验能力缓存（`latest`／`backup_latest`／`cyber_primary_latest`／`cyber_backup_latest`）并通过回复列表直达通知；Cyber 主／备模型在设置页支持分别独立执行 6 项能力测试（`cyber_primary`／`cyber_backup`），不改动主模型开关。独立搜索 `alpha/search` 不纳入 Cyber 退避。
 
 审核响应通过协议校验后，本地审核记录在模型重试边界之外保存。记录失败会明确暂停且不执行操作；已成功的模型请求不因该本地错误重发，原始响应仍由API追踪保留。
 
@@ -131,9 +131,9 @@ Responses 启用远程压缩时，达到水位后优先压缩受保护尾部前�
 
 Chat／Responses主请求均优先流式接收，群进度开关只控制commentary转发；服务商明确返回400／422并说明不支持stream时，本轮使用非流式兼容路径。主模型、审核和验收请求沿用提供商超时，压缩单独使用300秒网络操作超时。流式留痕按Responses终结事件或Chat各choice的结束原因结算；Chat继续读取usage尾片段，每个请求只记录一次api_end。非流式响应也按status／finish_reason记录完成状态。
 
-`mc_say` 提问或邀请试玩、普通 `final` 结束本轮、步数用尽、多轮方案续接停滞和空白创建进入 `waiting` 时，群消息会 @ 任务管理员（`job["admin"]`），说明自动排查已暂停或尚未开始，并提示通过 `/mcaisay` 补充或在适用时通过 `/mcaidone` 验收结案。`/mcaisay` 可直接启动下一轮。`mc_pause` 用于需管理员处理的 `paused` 状态，只通知一次，保留占用、上下文、反馈、审核与远程编号；此时 `/mcaisay` 只保存反馈并回复仍暂停，须用 `/mcairesume` 显式继续。
+`mc_say` 提问或邀请试玩、普通 `final` 结束本轮、步数用尽、多轮方案续接停滞和空白创建进入 `waiting` 时，群消息会 @ 任务管理员（`job["admin"]`），说明自动排查已暂停或尚未开始，并提示通过 `/aisay` 补充或在适用时通过 `/aidone` 验收结案。`/aisay` 可直接启动下一轮。`mc_pause` 用于需管理员处理的 `paused` 状态，只通知一次，保留占用、上下文、反馈、审核与远程编号；此时 `/aisay` 只保存反馈并回复仍暂停，须用 `/airesume` 显式继续。
 
-主模型生成或退避期间收到`/mcaisay`，先保存pending，再通知任务私有MainProvider取消尚未完成的主生成，将反馈加入原生runner消息并检查上下文预算，再重新请求；新补充不计为模型失败。历史压缩期间收到的say等待压缩完成，再与摘要和保留原文一起进入下一次主模型输入，发送前重新检查预算；阈值触发和接口超限后的补救压缩均按此规则处理。Chat与Responses均支持。正在结算的工具不被反馈重放；工具返回后读取新消息。审核期间到来的反馈不进入审核对话，且阻止旧提案成为可批准方案。未返回的内部思考从最近保存的消息和工具事实重新请求，不恢复模型内部状态。
+主模型生成或退避期间收到`/aisay`，先保存pending，再通知任务私有MainProvider取消尚未完成的主生成，将反馈加入原生runner消息并检查上下文预算，再重新请求；新补充不计为模型失败。历史压缩期间收到的say等待压缩完成，再与摘要和保留原文一起进入下一次主模型输入，发送前重新检查预算；阈值触发和接口超限后的补救压缩均按此规则处理。Chat与Responses均支持。正在结算的工具不被反馈重放；工具返回后读取新消息。审核期间到来的反馈不进入审核对话，且阻止旧提案成为可批准方案。未返回的内部思考从最近保存的消息和工具事实重新请求，不恢复模型内部状态。
 
 停止会打断模型请求和退避等待，取消所属后台工作。已进入的文件修改步骤完成后停止后续步骤。修复错误与网络结果不确定要区分：不确定时查询原操作；确定失败后停止原方案，保存已完成步骤、失败步骤、备份和服务端状态。
 

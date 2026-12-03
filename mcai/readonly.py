@@ -415,7 +415,7 @@ async def server_status(client, store, identity, instance, admin):
                 )
             row = next((row for row in rows if row["instance"] == instance), None)
             if row is None:
-                raise ValueError("实例不存在；用 “/mcaiserver” 查看实例 ID。")
+                raise ValueError("实例不存在；用 “/aiserver” 查看实例 ID。")
             lines = [
                 f"{instance}{' [测试服]' if row.get('is_test') else ''}：{state_text(row)}"
             ]
@@ -696,7 +696,7 @@ async def run_question(
         nonlocal selected
         if name not in contracts:
             raise ValueError(
-                f"只读问答不允许调用 {name}；需要修改时请使用 “/mcainew 任务名 问题描述” 建立任务。"
+                f"只读问答不允许调用 {name}；需要修改时请使用 “/ainew 任务名 问题描述” 建立任务。"
             )
         validate(public, contracts[name][1])
         if name == "mc_instances":
@@ -891,7 +891,7 @@ async def run_question(
         "- 游戏内信息（如玩家坐标、所在维度、游戏 ID、UUID、背包／实体／方块数据、TPS／MSPT、模组和常规报错）属于正常游戏内排障信息，允许正常查询并如实回答，无需刻意隐藏。\n"
         "本指令不预设实例，必须先结合问题线索和 mc_instances 的说明调用 mc_select_instance 选定唯一服务端再查；"
         "如果线索不足、找不到或有多个候选拿不准是哪个服，不要猜测，直接简短回复还没法确定对应哪个服务端，请补充服名后再问。"
-        "需要改配置、发命令或启停时，简短说明原因并顺手附上 “/mcainew 任务名 问题描述” 建任务，可引用本回答（命令提示用中文双引号括起，两边留空格）。"
+        "需要改配置、发命令或启停时，简短说明原因并顺手附上 “/ainew 任务名 问题描述” 建任务，可引用本回答（命令提示用中文双引号括起，两边留空格）。"
         f"第 {max_steps} 步根据已有证据直接作答，不再调用工具。\n"
     )
     runner = ToolLoopAgentRunner()

@@ -94,7 +94,7 @@ EXAMPLES = {
     },
     "mc_plan_finish": {"plan_id": "P", "summary": "两批验证都通过，方案结束"},
     "mc_say": {
-        "text": "麻烦发一下大概几点开始报错的，用 “/mcaisay 任务名 内容” 回复就行"
+        "text": "麻烦发一下大概几点开始报错的，用 “/aisay 任务名 内容” 回复就行"
     },
     "mc_pause": {"reason": "托管窗口未打开，需要管理员在服务端目录运行mcai tm"},
     "mc_sleep": {

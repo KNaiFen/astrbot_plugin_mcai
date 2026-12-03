@@ -239,10 +239,17 @@ def force_control_step(row, retry):
     }
 
 
+COMMAND_RE_BODY = (
+    r"/(?:mc)?ai(?:new|run|cmd|saymode|say|apply|stop|done|status|help|"
+    r"resume|list|plan|pause|server|switch|ask|schedule)\b"
+)
+
+
 def space_commands(text):
-    """Ensure Chinese-quoted /mcai commands are separated by spaces from adjacent text."""
-    text = re.sub(r"(?<=[^\s\n：“（，。；、])(“/mcai[^”\n]*”)", r" \1", text)
-    text = re.sub(r"(“/mcai[^”\n]*”)(?=[^\s\n”），。；、：])", r"\1 ", text)
+    """Ensure Chinese-quoted /ai and /mcai commands are separated by spaces from adjacent text."""
+    pattern = rf"“(?:{COMMAND_RE_BODY}|/(?:mc)?ai\b)[^”\n]*”"
+    text = re.sub(rf"(?<=[^\s\n：“（，。；、])({pattern})", r" \1", text)
+    text = re.sub(rf"({pattern})(?=[^\s\n”），。；、：])", r"\1 ", text)
     return text
 
 
@@ -282,7 +289,7 @@ def task_violations(job) -> list[str]:
             violations.append("applying 同时保留了待批准的 plan")
         code = plan.get("approval_code") if isinstance(plan, dict) else None
         if not isinstance(code, str) or not re.fullmatch(
-            r"[0-9A-F]{6}(?:[0-9A-F]{2})?", code
+            r"(?:[0-9A-F]{3}|[0-9A-F]{6}|[0-9A-F]{8})", code
         ):
             violations.append("plan 缺少有效的 approval_code")
     if (job.get("release_checkpoint") or job.get("release_submitted")) and not (
@@ -543,7 +550,7 @@ class Tasks:
                 and any(job["name"] == stripped for job in active)
             ):
                 raise ValueError(
-                    f"没有这个进行中的任务「{name}」（指令中请勿保留引号或括号）。请改用任务名「{stripped}」，或使用 “/mcailist” 查看当前群任务。"
+                    f"没有这个进行中的任务「{name}」（指令中请勿保留引号或括号）。请改用任务名「{stripped}」，或使用 “/ailist” 查看当前群任务。"
                 )
             close = difflib.get_close_matches(
                 name, [job["name"] for job in active], n=2, cutoff=0.5
@@ -551,12 +558,61 @@ class Tasks:
             if close:
                 guesses = "、".join(f"「{item}」" for item in close)
                 raise ValueError(
-                    f"没有这个进行中的任务「{name}」，你是不是要找 {guesses} ？使用 “/mcailist” 查看当前群任务，或 “/mcaihelp” 查看用法。"
+                    f"没有这个进行中的任务「{name}」，你是不是要找 {guesses} ？使用 “/ailist” 查看当前群任务，或 “/aihelp” 查看用法。"
                 )
             raise ValueError(
-                "没有这个进行中的任务。使用 “/mcailist” 查看当前群任务，或 “/mcaihelp” 查看用法。"
+                "没有这个进行中的任务。使用 “/ailist” 查看当前群任务，或 “/aihelp” 查看用法。"
             )
         return matches[0]
+
+    def _pending_approvals(self, group):
+        return [
+            job
+            for job in self.jobs.values()
+            if job["group"] == group
+            and job["state"] not in ("done", "stopped")
+            and not job.get("stop_requested")
+            and job.get("plan")
+        ]
+
+    def find_bare_approval(self, group):
+        pending = self._pending_approvals(group)
+        if not pending:
+            raise ValueError(
+                "当前没有待批准方案。用法：“/aiapply 短码”（例： “/aiapply 9F2” ）；"
+                "本群仅有一条 /airun 待批方案时可直接发送 “/aiapply” 。"
+                "查看群任务可用 “/ailist” ，查看短码可用 “/aiplan 任务名” 。"
+            )
+        if len(pending) == 1:
+            job = pending[0]
+            if job.get("mode") == "fast":
+                return job, job["plan"]["approval_code"]
+            if job["state"] == "paused":
+                raise ValueError(
+                    f"任务已暂停，管理员请先使用 “/airesume {job['name']}” 续接。"
+                )
+            raise ValueError(
+                f"「{job['name']}」：常规任务批准需输入短码（仅 /airun 在本群唯一待批时可直接发 “/aiapply” ）。\n"
+                f"查看方案：“/aiplan {job['name']}”\n"
+                f"管理员批准：“{approval_command(job)}”"
+            )
+        counts = {}
+        for job in pending:
+            code = job["plan"]["approval_code"].upper()
+            counts[code] = counts.get(code, 0) + 1
+        lines = [
+            f"当前群有 {len(pending)} 个待批准方案，请带上短码批准（“/aiapply 短码” ）："
+        ]
+        for job in sorted(pending, key=lambda row: row.get("created", 0)):
+            paused = "（已暂停）" if job["state"] == "paused" else ""
+            code = job["plan"]["approval_code"]
+            cmd = (
+                f"/aiapply {job['name']} {code}"
+                if counts[code.upper()] > 1
+                else approval_command(job)
+            )
+            lines.append(f"• 「{job['name']}」{paused}：“{cmd}”")
+        raise ValueError("\n".join(lines))
 
     def find_by_approval_code(self, group, token):
         token = token.strip()
@@ -577,15 +633,34 @@ class Tasks:
             return matches[0], token
         if len(matches) > 1:
             raise ValueError(
-                f"当前有多个待批准方案使用短码「{code}」，请带上任务名批准：“/mcaiapply 任务名 {code}” 。"
+                f"当前有多个待批准方案使用短码「{code}」，请带上任务名批准：“/aiapply 任务名 {code}” 。"
             )
         if any(
             job["name"] == token.strip("“”\"'「」") or job["name"] == token
             for job in active
         ):
             return self.find(group, token), ""
+        stale = [
+            job
+            for job in active
+            if code
+            in {
+                *(
+                    old.upper()
+                    for old in job.get("previous_approval_codes") or ()
+                    if isinstance(old, str)
+                ),
+                *(
+                    [(job.get("last_proposal") or {}).get("code", "").upper()]
+                    if isinstance((job.get("last_proposal") or {}).get("code"), str)
+                    else []
+                ),
+            }
+        ]
+        if len(stale) == 1:
+            return stale[0], token
         raise ValueError(
-            f"没有找到短码「{code}」对应的待批准方案，请核对短码，或用 “/mcailist” 查看本群任务。"
+            f"没有找到短码「{code}」对应的待批准方案，请核对短码，或用 “/ailist” 查看本群任务。"
         )
 
     async def start(self):
@@ -662,16 +737,17 @@ class Tasks:
         identity = f"wakeup-{wake_id}"
         if wakeup["notify_group"] and not self.store.get("outbox", f"{identity}-0"):
             clock = format_short_clock(wake_at, now)
-            say = f"/mcaisay {job['name']}"
+            say = f"/aisay {job['name']}"
+            legacy_say = f"/mcaisay {job['name']}"
             notice = plain_group_text(arguments.get("group_notice", ""))
             if notice:
-                if say not in notice:
+                if say not in notice and legacy_say not in notice:
                     notice += f"\n预计 {clock} 继续，可用 “{say} 内容” 提前补充。"
             else:
                 notice = (
                     f"约 {format_delay_label(delay)}后（{clock}）继续排查。"
                     f"\n提前补充：“{say} 内容”。"
-                    f"管理员可用 “/mcaipause {job['name']}” 暂停或 “/mcaistop {job['name']}” 中止。"
+                    f"管理员可用 “/aipause {job['name']}” 暂停或 “/aistop {job['name']}” 中止。"
                 )
             self.message(job, notice, mention=None, identity=identity)
         return {
@@ -764,7 +840,7 @@ class Tasks:
                     self.message(
                         job,
                         f"原定于 {wakeup['scheduled_local']} 的唤醒已错过超过 24 小时，已取消。"
-                        f"可用 “/mcaisay {job['name']} 内容” 继续排查。",
+                        f"可用 “/aisay {job['name']} 内容” 继续排查。",
                         job["admin"],
                         identity=f"wakeup-expired-{wakeup['id']}",
                     )
@@ -822,7 +898,7 @@ class Tasks:
 
         if parts is None:
             text = render_citations(self.store, job["id"], text)
-            text = re.sub(r"\n\s*\n(?=[^\n]*/mcai[a-z]+\b)", "\n", text.strip())
+            text = re.sub(rf"\n\s*\n(?=[^\n]*{COMMAND_RE_BODY})", "\n", text.strip())
             text = space_commands(text)
             if not text:
                 return
@@ -900,7 +976,7 @@ class Tasks:
         self.save(job)
         self.message(
             job,
-            f"已保存进度并暂停：{reason}。管理员使用 “/mcairesume {job['name']}” 续接。\n群成员可用 “/mcaisay {job['name']} 内容” 保存补充，暂不继续排查。",
+            f"已保存进度并暂停：{reason}。管理员使用 “/airesume {job['name']}” 续接。\n群成员可用 “/aisay {job['name']} 内容” 保存补充，暂不继续排查。",
             job["admin"],
         )
 
@@ -1292,16 +1368,16 @@ class Tasks:
         if ready:
             self.message(
                 job,
-                f"已进入快通道，完成后将自动收尾释放实例；如需补充可用 “/mcaisay {name} 内容” 。"
+                f"已进入快通道，完成后将自动收尾释放实例；如需补充可用 “/aisay {name} 内容” 。"
                 if mode == "fast"
-                else f"开始排查。\n群成员可用 “/mcaisay {name} 内容” 补充线索；普通群聊不会进入任务。\n查看进度：“/mcaistatus {name}”",
+                else f"开始排查。\n群成员可用 “/aisay {name} 内容” 补充线索；普通群聊不会进入任务。\n查看进度：“/aistatus {name}”",
             )
             if wake:
                 self.wake(job)
         else:
             self.message(
                 job,
-                f"任务已创建，当前暂未开始自动排查，等待文字补充：“/mcaisay {name} 内容”",
+                f"任务已创建，当前暂未开始自动排查，等待文字补充：“/aisay {name} 内容”",
                 job["admin"],
             )
         return job
@@ -1499,7 +1575,7 @@ class Tasks:
                 )
                 row = next((row for row in rows if row["instance"] == name), None)
                 if row is None:
-                    raise ValueError("实例不存在，请用 “/mcaiserver” 查看实例 ID。")
+                    raise ValueError("实例不存在，请用 “/aiserver” 查看实例 ID。")
                 require_control_window(row, "")
                 if not row.get("console_available"):
                     raise ValueError("服务端未运行或控制台不可用，未发送命令。")
@@ -1584,7 +1660,7 @@ class Tasks:
         woken = await self.wait_stopping_jobs(name, directory)
         async with self.create_lock:
             retry = (
-                f" 请重新发送 “/mcaiswitch {name} {action}” 获取确认单。"
+                f" 请重新发送 “/aiswitch {name} {action}” 获取确认单。"
                 if confirm
                 else ""
             )
@@ -1611,7 +1687,7 @@ class Tasks:
                 raise ValueError("实例目录已变化，请刷新后重试")
             if row is None:
                 raise ValueError(
-                    f"实例不存在；用 “/mcaiserver” 查看实例 ID，再发送 “/mcaiswitch 实例ID {action}” 。"
+                    f"实例不存在；用 “/aiserver” 查看实例 ID，再发送 “/aiswitch 实例ID {action}” 。"
                     + retry
                 )
             directory = row["canonical_directory"]
@@ -1849,7 +1925,7 @@ class Tasks:
                 )
                 self.queue_control_result(
                     control,
-                    "未能在时限内核对结果，请在设置页按原编号核对，或用 “/mcaiserver” 查看当前状态。",
+                    "未能在时限内核对结果，请在设置页按原编号核对，或用 “/aiserver” 查看当前状态。",
                 )
                 return
             await asyncio.sleep(1)
@@ -1882,7 +1958,7 @@ class Tasks:
                 elif result["result"].get("cancelled"):
                     text = "操作已取消。"
                 elif control["action"] in ("start", "restart", "forcerestart"):
-                    text = "已拉起启动器（尚未确认 MC 开服就绪，请用 “/mcaiserver” 或日志核对）。"
+                    text = "已拉起启动器（尚未确认 MC 开服就绪，请用 “/aiserver” 或日志核对）。"
                 else:
                     text = "执行成功。"
                 self.queue_control_result(control, text)
@@ -2271,7 +2347,7 @@ class Tasks:
             raise ValueError("任务已停止接收反馈")
         if job.get("say_paused", False) and not is_admin:
             raise ValueError(
-                f"「{job['name']}」：已暂停普通成员 say 接收，本条未保存；管理员仍可补充，或使用 “/mcaisaymode {job['name']} true” 恢复。"
+                f"「{job['name']}」：已暂停普通成员 say 接收，本条未保存；管理员仍可补充，或使用 “/aisaymode {job['name']} true” 恢复。"
             )
 
     def append_feedback(
@@ -2443,15 +2519,12 @@ class Tasks:
             return
         self.end_plan(job, "replaced", "已提交替代方案，等待重新批准")
         last = job.get("last_proposal")
-        if last and last["id"] == plan["id"]:
-            code = last["code"]
-        else:
-            short_hash = hashlib.sha256(plan["id"].encode()).hexdigest().upper()
-            code = (
-                short_hash[:8]
-                if last and short_hash[:6] == last["code"]
-                else short_hash[:6]
-            )
+        code = self._allocate_approval_code(job, plan["id"])
+        if last and last["id"] != plan["id"] and isinstance(last.get("code"), str):
+            previous = list(job.get("previous_approval_codes") or ())
+            if last["code"] not in previous:
+                previous.append(last["code"])
+            job["previous_approval_codes"] = previous[-20:]
         plan["approval_code"] = code
         self.cancel_wakeup(job, reason="proposed", save=False)
         job["last_proposal"] = {"id": plan["id"], "code": code}
@@ -2460,9 +2533,14 @@ class Tasks:
         self.save(job)
         self.log(job, "plan", plan=job["plan"])
         primary, extras = plan_sections(plan)
+        fast_note = (
+            "（本群仅此待批时也可直接发 “/aiapply”）"
+            if job.get("mode") == "fast"
+            else ""
+        )
         hints = (
-            f"\n\n管理员批准：“{approval_command(job)}”"
-            f"\n需补充或调整：“/mcaisay {job['name']} 内容”"
+            f"\n\n管理员批准：“{approval_command(job)}”{fast_note}"
+            f"\n需补充或调整：“/aisay {job['name']} 内容”"
         )
         self.message(
             job,
@@ -2470,6 +2548,39 @@ class Tasks:
             identity=f"propose-{plan['id']}",
             parts=[primary + hints, *extras],
         )
+
+    def _allocate_approval_code(self, job, plan_id):
+        last = job.get("last_proposal")
+        if last and last["id"] == plan_id:
+            return last["code"]
+        used = set()
+        if last and isinstance(last.get("code"), str):
+            used.add(last["code"].upper())
+        for old in job.get("previous_approval_codes") or ():
+            if isinstance(old, str):
+                used.add(old.upper())
+        for other in self.jobs.values():
+            if (
+                other["group"] != job["group"]
+                or other["state"] in ("done", "stopped")
+                or other.get("stop_requested")
+            ):
+                continue
+            used.add(other["name"].upper())
+            if other["id"] != job["id"] and other.get("plan"):
+                other_code = other["plan"].get("approval_code")
+                if isinstance(other_code, str):
+                    used.add(other_code.upper())
+        base = hashlib.sha256(plan_id.encode()).hexdigest().upper()
+        if base[:3] not in used:
+            return base[:3]
+        for attempt in range(1, 512):
+            candidate = (
+                hashlib.sha256(f"{plan_id}:{attempt}".encode()).hexdigest().upper()[:3]
+            )
+            if candidate not in used:
+                return candidate
+        return base[:6]
 
     def active_plan(self, job):
         approved = job.get("approved_plan")
@@ -2607,11 +2718,11 @@ class Tasks:
     def check_approve(self, job, code):
         if job["state"] == "paused":
             raise ValueError(
-                f"任务已暂停，管理员请先使用 “/mcairesume {job['name']}” 续接。"
+                f"任务已暂停，管理员请先使用 “/airesume {job['name']}” 续接。"
             )
         if not job["plan"]:
             raise ValueError(
-                f"当前没有待批准的修复方案。使用 “/mcaistatus {job['name']}” 查看进度，或 “/mcaisay {job['name']} 内容” 补充线索。"
+                f"当前没有待批准的修复方案。使用 “/aistatus {job['name']}” 查看进度，或 “/aisay {job['name']} 内容” 补充线索。"
             )
         if job["state"] == "applying":
             raise ValueError("修复已在执行")
@@ -2679,7 +2790,7 @@ class Tasks:
             raise ValueError("正式发布和启动验证尚未完成，不能验收为成功")
         if done and job["state"] == "applying":
             raise ValueError(
-                f"修复正在执行，请完成后验收，或使用 “/mcaistop {job['name']}” 中止。"
+                f"修复正在执行，请完成后验收，或使用 “/aistop {job['name']}” 中止。"
             )
         was_applying = job["state"] == "applying" or bool(job.get("operation"))
         self.cancel_wakeup(job, reason="done" if done else "stopped", save=False)
@@ -2722,7 +2833,7 @@ class Tasks:
             raise ValueError("任务正在结束或已停止，不能暂停")
         if job["state"] == "paused":
             raise ValueError(
-                f"「{job['name']}」：任务已暂停，管理员使用 “/mcairesume {job['name']}” 续接。"
+                f"「{job['name']}」：任务已暂停，管理员使用 “/airesume {job['name']}” 续接。"
             )
         if job["state"] == "applying" and job["id"] not in self.model_requests:
             job["pause_after_operation"] = True
@@ -2776,12 +2887,10 @@ class Tasks:
                 + (" · 补充仅管理员" if item.get("say_paused", False) else "")
             )
         if not rows:
-            return "当前群没有活动任务。管理员可用 “/mcainew 任务名 问题描述” 创建。"
-        lines.append(
-            "查看详情：“/mcaistatus 任务名”；补充线索：“/mcaisay 任务名 内容”。"
-        )
+            return "当前群没有活动任务。管理员可用 “/ainew 任务名 问题描述” 创建。"
+        lines.append("查看详情：“/aistatus 任务名”；补充线索：“/aisay 任务名 内容”。")
         if page < pages:
-            lines.append(f"下一页：“/mcailist {page + 1}”")
+            lines.append(f"下一页：“/ailist {page + 1}”")
         return "\n".join(lines)
 
     def wake(self, job):
@@ -3224,7 +3333,7 @@ class Tasks:
                         if called_tool is False and retried_without_tools:
                             self.message(
                                 job,
-                                f"多轮方案尚未结束，自动续接未能推进，当前已暂停自动排查（等待指示后继续）。可用 “/mcaisay {job['name']} 内容” 补充或指定下一步。",
+                                f"多轮方案尚未结束，自动续接未能推进，当前已暂停自动排查（等待指示后继续）。可用 “/aisay {job['name']} 内容” 补充或指定下一步。",
                                 job["admin"],
                             )
                             break

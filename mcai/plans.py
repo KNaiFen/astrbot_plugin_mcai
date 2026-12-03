@@ -239,23 +239,22 @@ def validate_group_console_command(command, *, stop_command="stop", instance="�
     ):
         raise ValueError("控制台命令必须为不含控制字符的单行文本，最多 1000 字")
     cleaned = command.strip()
-    bare = cleaned.lstrip("/").lstrip().casefold()
-    if not bare:
+    normalized = cleaned.lstrip("/").lstrip()
+    if not normalized:
         raise ValueError("控制台命令不能为空")
+    bare = normalized.casefold()
     verb, *arguments = bare.split()
     custom = stop_command.strip().lstrip("/").casefold().split()
     verb = verb.rsplit(":", 1)[-1]
     if verb in {"stop", "restart", "end", "shutdown"} or (
         custom and [verb, *arguments] == [custom[0].rsplit(":", 1)[-1], *custom[1:]]
     ):
-        raise ValueError(f"停服或重启请使用 “/mcaiswitch {instance} stop|restart” 。")
-    return cleaned
+        raise ValueError(f"停服或重启请使用 “/aiswitch {instance} stop|restart” 。")
+    return normalized
 
 
 def approval_command(job):
-    if job.get("mode") == "fast":
-        return f"/mcaiapply {job['plan']['approval_code']}"
-    return f"/mcaiapply {job['name']} {job['plan']['approval_code']}"
+    return f"/aiapply {job['plan']['approval_code']}"
 
 
 def schedule_time(step):

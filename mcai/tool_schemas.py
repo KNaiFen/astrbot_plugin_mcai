@@ -1572,7 +1572,7 @@ TOOLS = [
                     "trial_feedback_id": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "发布A工作区制品必填：填当前邀请下任务管理员的通过反馈ID，或其免真人进服并发布的原始反馈ID。若豁免由管理员本人在/mcainew初始描述明确写下，可填 report。",
+                        "description": "发布A工作区制品必填：填当前邀请下任务管理员的通过反馈ID，或其免真人进服并发布的原始反馈ID。若豁免由管理员本人在/ainew初始描述明确写下，可填 report。",
                     },
                     "test_operation_id": {
                         "type": "string",
@@ -1596,7 +1596,7 @@ TOOLS = [
     ),
     (
         "mc_plan_finish",
-        "当前批次结果已结算后，结束带continuation的已批准多轮方案，记录实际结果。单次方案完成后直接报告；不调用本工具。不代替管理员验收，summary说明验证依据和未确定事项，随后用final报告，按规范在命令引号两边留空格给出 “/mcaidone 任务名” 验收提示，并附上 “/mcaisay 任务名 内容” 供继续补充或排查。",
+        "当前批次结果已结算后，结束带continuation的已批准多轮方案，记录实际结果。单次方案完成后直接报告；不调用本工具。不代替管理员验收，summary说明验证依据和未确定事项，随后用final报告，按规范在命令引号两边留空格给出 “/aidone 任务名” 验收提示，并附上 “/aisay 任务名 内容” 供继续补充或排查。",
         contract(
             {
                 "plan_id": {"type": "string", "minLength": 1},
@@ -1623,7 +1623,7 @@ TOOLS = [
     ),
     (
         "mc_pause",
-        "确无可行路径且需管理员处理时硬暂停，返回paused及resume_command。仅缺补充或需要管理员指示下一步时优先用mc_say或final配合 “/mcaisay 任务名 内容” 继续，硬暂停须 “/mcairesume 任务名” 。",
+        "确无可行路径且需管理员处理时硬暂停，返回paused及resume_command。仅缺补充或需要管理员指示下一步时优先用mc_say或final配合 “/aisay 任务名 内容” 继续，硬暂停须 “/airesume 任务名” 。",
         contract({"reason": {"type": "string", "minLength": 1}}, ("reason",)),
     ),
     (
@@ -1915,7 +1915,7 @@ FIELD_HELP = {
     "instance": "mc_instances返回的实例名称，不是目录或QQ群名。",
     "reason": "本次目标选择依据，或确实需要管理员处理的具体暂停原因。",
     "directory": "经验索引返回的规范目录；省略使用当前绑定实例。",
-    "text": "面向群的必要提问，说明缺少的信息及 “/mcaisay 任务名 内容” 用法（命令引号两边留空格）；长消息自动分段，不省略必要内容。",
+    "text": "面向群的必要提问，说明缺少的信息及 “/aisay 任务名 内容” 用法（命令引号两边留空格）；长消息自动分段，不省略必要内容。",
     "scope": "Probe取证范围；player/chunks/dimension分支需相应定位字段。",
     "player": "游戏名或UUID，不能使用QQ账号代替。",
     "radius_chunks": "玩家周围区块半径，省略采用Probe默认范围，上限32。",
