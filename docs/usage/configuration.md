@@ -226,7 +226,7 @@ Responses 开启远程压缩后，达到 85%、超过输入额度或服务商报
 | 实例高级字段 | 默认值 | 用途 |
 |---|---|---|
 | `java_path` | 空 | 给实例和诊断设置 `JAVA_HOME`、PATH、`MCAI_JAVA`；空时继承 |
-| `encoding` | `auto` | BAT 初始代码页，可填 `utf-8`、`gbk` 或 Windows `cp` 编号 |
+| `encoding` | `auto` | 控制台初始代码页，影响中文显示和未走 Probe 的中文命令输入；可填 `utf-8`、`gbk` 或 Windows `cp` 编号 |
 | `stop_command` | `stop` | MC 正常停服命令 |
 | `stop_timeout` | `120` | 等待正常停服的秒数，最多 3600 |
 | `restart_prompt` | `Start server in 10 seconds. Press ctrl+c to stop right now.` | 退出后、自动重启前的完整提示 |
@@ -241,9 +241,9 @@ Responses 开启远程压缩后，达到 85%、超过输入额度或服务商报
 
 BAT 的自动重启循环保留。主动停服监听本次新输出，收到约定提示后只发一次 Ctrl+C，并处理批处理终止确认。正常退出、不循环的 BAT 同样可用。超时不会强杀，也不会继续文件修复。
 
-自动编码按 BOM、有效 UTF-8、系统 ANSI 选择初始代码页，ConPTY 的 Unicode 输出直接保留。BAT 后续 `chcp` 由终端处理；日志查询编码独立设置。CMD 不支持的 UTF-16/32 BAT 明确拒绝，不改写原文件。
+包含非 ASCII 字节的 BAT 按有效 UTF-8 或系统 ANSI 选择初始代码页。纯 ASCII BAT 若有一致且有效的显式 `chcp`，采用该页码；否则在能从直接启动命令确认 Java 17 或以上时，采用 UTF-8（65001）。动态或冲突的页码、包装脚本、旧 Java 和无法确认的环境沿用系统 ANSI。CMD 不支持的 UTF-16/32 BAT 会被拒绝。
 
-ASCII BAT在`auto`下采用系统ANSI代码页，但BAT编码不能证明Java／日志框架的输出编码。若控制台中文乱码而UTF-8日志正常，给对应实例显式设置`"encoding": "utf-8"`，正常停服、关闭并重开该实例托管窗口后再启动；已有窗口保持原配置。旧Java／GBK输出使用`gbk`，不要统一强制UTF-8。`mc_status`中的`encoding/initial_codepage`显示窗口配置和启动时的代码页（BAT自行chcp后的值可能不同）。
+如果控制台的中文输入或显示与 Java 实际编码不同，可为实例显式设置 `"encoding": "utf-8"` 或 `"encoding": "gbk"`，正常停服、关闭并重开托管窗口后生效。`mc_status` 的 `encoding/initial_codepage` 显示配置和启动时的代码页；BAT 后续 `chcp` 可能再次改变它，日志查询编码独立设置。
 
 `java_path` 不覆盖 BAT 写死的绝对 Java 路径。希望配置生效可改用 `java` 或 `"%MCAI_JAVA%"`。存档辅助程序使用独立 Java 21，不改变服务端版本。
 

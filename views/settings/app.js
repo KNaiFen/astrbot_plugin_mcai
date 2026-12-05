@@ -255,7 +255,7 @@ function instance(name = '', config = {}, state = {}) {
   const startupGroup = node('div', null, 'setting-group');
   for (const [key, label, placeholder] of [
     ['java_path', '实例 Java 路径（可选）', '留空继承系统环境'],
-    ['encoding', 'BAT 编码（默认 auto）', 'auto'],
+    ['encoding', '控制台代码页（默认 auto；影响中文显示和未走 Probe 的命令输入）', 'auto'],
     ['stop_timeout', `停服超时秒（留空默认 ${newInstanceDefaults.stop_timeout}）`, String(newInstanceDefaults.stop_timeout)],
     ['stop_command', 'MC 停服命令（默认 stop）', 'stop'],
     ['restart_prompt', '自动重启提示（默认约定提示）', '留空使用默认提示'],

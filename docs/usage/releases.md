@@ -1,4 +1,13 @@
-# 0.23.0 发布说明
+# 0.23.1 发布说明
+
+0.23.1 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次改动涉及 **A 端（AstrBot 插件）**、**B 端（Windows 主机及托管窗口 `mcai tm`）** 与 **Probe `0.8.0`**（八个目标均已重编）。请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B；已安装旧版 Probe 的服如需使用 UTF-8 命令通道，请正常停服并用本版 B 包 `probe/` 中同一 Minecraft 版本和加载器的 `0.8.0` JAR 替换旧文件（未替换时自动回退托管控制台）；未装 Probe 的现代服（Java 17+、纯 ASCII `start.bat` 且实例 `encoding` 为 `auto`）如需生效控制台自动 UTF-8 代码页推断，请在停服后关闭并重开对应实例的托管窗口 `mcai tm`。下载及校验见 [GitHub Release v0.23.1](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.23.1)。
+
+| 模块 | 主要更新与修复（`a08eb26`） |
+|---|---|
+| Probe 0.8.0 UTF-8 命令通道与双层隔离 | Probe 升至 `0.8.0` 并重编全部八个目标，新增仅接受本地 UTF-8 文件收件箱（`request_watch`）的 `command` 能力，在服务端主线程以原生 `Server` 身份执行单行命令并收集有界同步回执（最多 64 条、单条至多 2000 字符、总计至多 32 KiB），拦截停服动词；群管理员 `/mccmd` 与已批准的定时重启中文公告在当前唯一 JVM 的 Probe 支持 `request_watch` 与 `command` 时优先走该通道，解决 Windows 控制台中文乱码并优先返回纯净命令回执（`say` 等静默命令自动在短窗口内补抓控制台新增输出），投递后未确认终态时明确报结果未确认、禁止改走控制台重发；定时维护冲突检查同步识别待结算公告，AI 诊断工具仍严格限定固定只读查询白名单，详见[服内探针](probe.md#使用)与[任务、批准与停止](operations.md#任务批准与停止) |
+| 托管控制台 `auto` 代码页智能推断 | 在保留原有 `bat_codepage` 审核与配置校验语义不变的前提下，托管窗口 `mcai tm` 启动时对默认 `encoding="auto"` 的纯 ASCII `start.bat` 自动识别一致的显式 `chcp` 或静态可确认的 Java 17+ 环境并切换初始代码页为 `65001`（UTF-8），解决未装 Probe 的现代服执行中文 `/mccmd` 与中文公告乱码问题；含非 ASCII 字节的 GBK 批处理脚本、Java 8 老服及包装/动态启动脚本继续保守沿用系统 ANSI（如 CP936），同步更新设置页字段提示与文档，详见[服务端配置](configuration.md#b服务端文件) |
+
+## 0.23.0 发布说明
 
 0.23.0 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次改动涉及 **A 端（AstrBot 插件）**、**B 端（Windows 主机）** 与 **Probe `0.7.0`**（八个目标均已重编）。请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B；已安装旧版 Probe 的服请正常停服，用本版 B 包 `probe/` 中同一 Minecraft 版本和加载器的 `0.7.0` JAR 替换旧文件。托管服要避免 Probe 请求刷屏并启用后台人数采样，需 Probe `0.7.0` 或更新版。已有托管窗口 `mcai tm` 若已升级至 `0.22.10` 或更新版本，无需为本次更新重启。A 端新增监控与趋势图依赖 `aiosqlite`、`mcstatus`、`Pillow`、`tzdata`，随 A 端 `requirements.txt` 安装，B 端仍独立运行，不引入这些依赖。下载及校验见 [GitHub Release v0.23.0](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.23.0)。
 

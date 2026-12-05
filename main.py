@@ -1585,13 +1585,20 @@ class MCAI(Star):
                     name, console_command, f"qq:{sender}"
                 )
                 text = f"已发送到 {name}：{result['sent']}\n"
-                if result["lines"]:
+                via_probe = result.get("via") == "probe"
+                if via_probe and result.get("probe_messages_captured"):
+                    text += "以下为命令返回：\n" + "\n".join(result["lines"])
+                    if result["truncated_lines"] or result.get("probe_truncated"):
+                        text += "\n…… 还有更多命令返回已省略。"
+                elif result["lines"]:
                     text += (
                         f"以下为发送后 {result['elapsed']:.1f} 秒内控制台新增输出（可能混入同期服内日志）：\n"
                         + "\n".join(result["lines"])
                     )
                     if truncated := result["truncated_lines"]:
                         text += f"\n… 还有 {truncated} 行未显示，可在设置页或任务中查看完整控制台。"
+                elif via_probe:
+                    text += "命令已通过 Probe 执行，等待期间控制台无新增输出。"
                 else:
                     text += f"等待 {result['elapsed']:.1f} 秒内控制台无新增输出（部分命令静默生效或执行较慢）。"
                 if result["gap"]:

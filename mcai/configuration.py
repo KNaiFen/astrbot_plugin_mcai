@@ -10,10 +10,10 @@ import re
 import shutil
 import subprocess
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from threading import Lock
 
-from .environment import canonical_directory
+from .environment import canonical_directory, java_environment
 
 RESTART_PROMPT = "Start server in 10 seconds. Press ctrl+c to stop right now."
 WRITE_LOCK = Lock()
@@ -145,6 +145,106 @@ def bat_codepage(path, encoding="auto", data=None):
         page = ctypes.windll.kernel32.GetACP() if os.name == "nt" else 936
         data.decode(f"cp{page}")
         return page
+
+
+def console_codepage(config):
+    bat = Path(config["directory"]) / "start.bat"
+    if not bat.exists():
+        return 65001
+    encoding = config.get("encoding", "auto")
+    if encoding != "auto":
+        return bat_codepage(bat, encoding)
+    data = bat.read_bytes()
+    default = bat_codepage(bat, "auto", data)
+    if not data.isascii():
+        return default
+
+    commands = []
+    for line in data.decode("ascii").splitlines():
+        line = line.strip().removeprefix("@").lstrip()
+        if not line or re.match(r"(?i)(?:rem(?:\s|$)|::)", line):
+            continue
+        # Consider direct invocations, including segments chained with & or &&.
+        commands.extend(
+            segment.strip().removeprefix("@").lstrip()
+            for segment in re.findall(r'(?:\^.|"[^"]*"|[^"&^])+', line)
+        )
+    pages = set()
+    for line in commands:
+        if re.match(r"(?i)chcp(?=\s|>|$)", line):
+            page = re.match(r"(?i)chcp\s+([0-9]{1,5})(?=\s|>|$)", line)
+            if not page:
+                return default
+            pages.add(int(page[1]))
+    if pages:
+        if len(pages) != 1:
+            return default
+        page = pages.pop()
+        if 0 < page <= 65535 and (
+            os.name != "nt" or ctypes.windll.kernel32.IsValidCodePage(page)
+        ):
+            return page
+        return default
+
+    executables = set()
+    try:
+        for line in commands:
+            match = re.match(r'(?i)(?:call\s+)?(?:"([^"]+)"|([^ \t<>]+))', line)
+            if not match:
+                continue
+            token = match[1] or match[2]
+            if PureWindowsPath(token).suffix.lower() in (".bat", ".cmd") or (
+                line.lower().startswith("call ") and token.startswith(":")
+            ):
+                return default
+            configured_java = token.lower() == "%mcai_java%"
+            token = re.sub(r"(?i)^%~dp0", lambda _: str(bat.parent) + os.sep, token)
+            if not configured_java and ("%" in token or "!" in token):
+                return default
+            name = PureWindowsPath(token).name.lower()
+            if configured_java or token.lower() in ("java", "java.exe", "javaw.exe"):
+                env = java_environment(config)
+                executable = (
+                    env.get("MCAI_JAVA")
+                    if configured_java
+                    else shutil.which(token, path=env["PATH"])
+                )
+                if not executable:
+                    return default
+                path = Path(executable)
+            elif name in ("java", "java.exe", "javaw.exe"):
+                path = bat.parent / token
+                if name == "java" and os.name == "nt":
+                    path = path.with_suffix(".exe")
+            else:
+                continue
+            executables.add(path.resolve())
+        if len(executables) != 1:
+            return default
+        executable = executables.pop()
+        if not executable.is_file():
+            return default
+        try:
+            release = (executable.parent.parent / "release").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            result = subprocess.run(
+                [str(executable), "-version"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3,
+                check=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            version = re.search(
+                r'\bversion "(?:1\.)?(\d+)\b', result.stderr + result.stdout
+            )
+        else:
+            version = re.search(r'(?m)^JAVA_VERSION="(?:1\.)?(\d+)\b', release)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return default
+    return 65001 if version and int(version[1]) >= 17 else default
 
 
 def allowed_group_ids(values):

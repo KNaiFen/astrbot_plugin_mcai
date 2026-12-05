@@ -10,6 +10,8 @@
 
 固定初始化脚本设置初始代码页和Ctrl+C状态，提示符回报当前目录，ConPTY输出保留Unicode。B与窗口退出分开处理，不再由B清理所有服务端进程。
 
+`encoding=auto` 保留 BAT 编码检测；纯 ASCII 启动脚本优先采用唯一有效的显式 `chcp`，其次在明确识别 Java 17+ 时选 UTF-8。包装脚本、动态或冲突的代码页／Java 路径和旧 Java 沿用系统 ANSI。BAT 审核和配置校验仍按原有文件编码规则；托管窗口启动时采用推断结果。
+
 ## 配置生命周期
 
 `host.json` 保存基础配置和密钥，`instances.json` 独立维护实例。加载边界校验目录、重复身份、Java、超时和编码；轮询比较内容哈希，校验成功才替换 desired 状态。活动实例保留窗口的目录、Java 和编码；说明、复制清单及留证告警设置直接生效。空闲且在线时 B 通过 WebSocket `update_config` 同步停服命令、超时及重启提示。重连握手以窗口报告为实际配置，与 B 的期望值比较后继续同步；待生效字段单独返回。operation 与 background_job 均纳入忙状态。目录变化由既有 expected_directory 检查拒绝旧任务的新操作。

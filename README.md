@@ -28,10 +28,10 @@ MCAI 由三部分组成，可以装在同一台 Windows 电脑上，也可以分
 
 ## 下载与环境要求
 
-当前版本为 **0.23.0**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.23.0 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.23.0)及[更新日志](docs/usage/releases.md)。
+当前版本为 **0.23.1**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.23.1 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.23.1)及[更新日志](docs/usage/releases.md)。
 
 - **A 插件包**：`astrbot_plugin_mcai.zip`（也可以直接在 AstrBot 插件页填仓库地址安装）
-- **B 主机包**：`mcai_windows_host-<版本>.zip`（里面自带可选的服内诊断探针 Probe 0.7.0）
+- **B 主机包**：`mcai_windows_host-<版本>.zip`（里面自带可选的服内诊断探针 Probe 0.8.0）
 
 **你需要提前准备（仅支持 Windows 10 1809+ / Windows 11）：**
 
@@ -99,7 +99,7 @@ Copy-Item -LiteralPath '.\instances.example.json' -Destination '.\instances.json
 - **随口问一句服务器怎么了（只读问答，不改任何文件）**
   > `/aiask cti服现在稳不稳，刚才怎么突然掉 TPS 了？`
 - **直发单行控制台命令或轻量快通道（管理员）**
-  > 换行输入 `/mccmd cti` 后在下一行写 `spark tps` 或 `/spark tps`（也兼容单行 `/mccmd cti whitelist add Steve`，已核对的单行命令直接发往控制台并回显本次输出）
+  > 换行输入 `/mccmd cti` 后在下一行写 `spark tps` 或 `/spark tps`（也兼容单行 `/mccmd cti whitelist add Steve`，优先通过 Probe 取得命令回执，否则使用托管控制台）
   > `/airun 把 cti 服最大人数改成 30 并重启`（无需起名，审核批准一次，验证通过后自动收尾；本群仅此一个待批方案时直接发 `/aiapply` 即可）
 - **正式交办排查或日常维护（管理员发起）**
   > `/ainew 主城卡顿 是CTI服，昨天更新模组后玩家在主城附近一走就卡`
@@ -124,7 +124,7 @@ Copy-Item -LiteralPath '.\instances.example.json' -Destination '.\instances.json
 | `/mcadd` / `/mcbind` / `/mcunbind` | 管理员 | 添加外置服、绑定托管服或切换采样来源 |
 | `/mcup` / `/mcdel` / `/mcpurge` / `/mccleanup` | 管理员 | 修改、归档、彻底删除服务器，或清理陈旧外置服 |
 | `/mcswitch 目标 start\|stop\|restart\|forcestop\|forcerestart` | 管理员 | 启停或重启托管服；强制操作按回执用 `b:实例ID` 二次确认 |
-| `/mccmd 目标`（换行写命令） | 管理员 | 向托管服直发已核对的单行 MC 命令，查看本次新增控制台输出 |
+| `/mccmd 目标`（换行写命令） | 管理员 | 向托管服直发已核对的单行 MC 命令，查看命令回执或新增控制台输出 |
 | `/mcschedule list` | 群成员 | 查看定时备份和定时重启计划 |
 | `/mcschedule pause\|resume\|delete 编号` | 管理员 | 暂停、恢复或删除定时计划 |
 
