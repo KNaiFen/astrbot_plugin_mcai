@@ -1,4 +1,4 @@
-# MCAI · MC 群内排障与运维助手
+# MCOps · MC 运维台（监控、控服与 AI 排障）
 
 直接在 QQ 群里监控和管理 Minecraft Java 服务器。`/mc*` 用于查状态、看趋势和直接运维；`/ai*` 用于 AI 排障与任务协作。
 
@@ -16,7 +16,7 @@
 
 ## 先认识三样东西
 
-MCAI 由三部分组成，可以装在同一台 Windows 电脑上，也可以分别装在“机器人电脑”和“开服电脑”上：
+MCOps 由三部分组成，可以装在同一台 Windows 电脑上，也可以分别装在“机器人电脑”和“开服电脑”上：
 
 | 组件 | 装在哪里 | 干什么用 |
 |---|---|---|
@@ -28,10 +28,10 @@ MCAI 由三部分组成，可以装在同一台 Windows 电脑上，也可以分
 
 ## 下载与环境要求
 
-当前版本为 **0.23.1**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.23.1 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.23.1)及[更新日志](docs/usage/releases.md)。
+当前版本为 **0.24.0**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.24.0 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcops/releases/tag/v0.24.0)及[更新日志](docs/usage/releases.md)。
 
-- **A 插件包**：`astrbot_plugin_mcai.zip`（也可以直接在 AstrBot 插件页填仓库地址安装）
-- **B 主机包**：`mcai_windows_host-<版本>.zip`（里面自带可选的服内诊断探针 Probe 0.8.0）
+- **A 插件包**：`astrbot_plugin_mcops.zip`（也可以直接在 AstrBot 插件页填仓库地址安装）
+- **B 主机包**：`mcai_windows_host-<版本>.zip`（里面自带可选的服内诊断探针 Probe 0.8.0；B 端 CLI 与包名保持 `mcai` 兼容）
 
 **你需要提前准备（仅支持 Windows 10 1809+ / Windows 11）：**
 
@@ -83,7 +83,7 @@ Copy-Item -LiteralPath '.\instances.example.json' -Destination '.\instances.json
 
 ### 第 3 步：在 AstrBot 装上插件并连起来
 
-1. 打开 AstrBot 插件管理页，上传 `astrbot_plugin_mcai.zip`（或通过仓库地址安装）并启用，点进 **「MCAI 设置」**。
+1. 打开 AstrBot 插件管理页，上传 `astrbot_plugin_mcops.zip`（或通过仓库地址安装）并启用，点进 **「MCOps 管理控制台」**（插件「MC 运维台」设置视图）。
 2. 在 **主机连接** 填好 B 地址（同机部署填 `https://127.0.0.1:18765`）、共享令牌和第 1 步复制的证书指纹，点 **测试连接** 通过后保存。
 3. 在 **模型与能力** 选好你配在 AstrBot 里的排障模型和审核模型（可以选同一个，审核会独立运行），点 **保存并测试、自动配置**。
 4. 在 **群与通知** 填好管理员 QQ 和允许使用的群号并保存，然后去群里发一句 `/ai`（或 `/aihelp`），收到帮助回复就大功告成了。

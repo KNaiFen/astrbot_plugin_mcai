@@ -1,4 +1,14 @@
-# 0.23.1 发布说明
+# 0.24.0 发布说明
+
+0.24.0 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次更新将 AstrBot 插件正式更名为 **`astrbot_plugin_mcops`（MC 运维台 / MCOps）**，插件包与仓库地址同步迁移至 `astrbot_plugin_mcops.zip` 与 [KNaiFen/astrbot_plugin_mcops](https://github.com/KNaiFen/astrbot_plugin_mcops)，数据目录与配置文件路径相应切换为 `AstrBot/data/plugin_data/astrbot_plugin_mcops/` 与 `astrbot_plugin_mcops_config.json`；B 端 Python 包 `mcai`、CLI `mcai host/tm`、`mcai_windows_host-0.24.0.zip` 与随包提供的 **Probe `0.8.0`** 保持完全兼容（Probe `0.8.0` 构建与 `0.23.1` 相同，已安装 `0.8.0` 的服无需替换 Probe JAR；已有 `0.23.1` 的 B 端与托管窗口继续兼容，按[升级步骤](operations.md#升级步骤)同步更新即可对齐版本）。从旧 `astrbot_plugin_mcai`（及可选旧 `astrbot_mcgetter`）升级请停掉 AstrBot 后使用新增的一键离线迁移脚本 `scripts/migrate_to_mcops.py`，详见[离线自动迁移](operations.md#从旧版插件离线自动迁移)。下载及校验见 [GitHub Release v0.24.0](https://github.com/KNaiFen/astrbot_plugin_mcops/releases/tag/v0.24.0)。
+
+| 模块 | 主要更新与修复（`823702a`） |
+|---|---|
+| 插件更名为 `astrbot_plugin_mcops`（MC 运维台） | 插件标识、展示名与仓库元数据更新为 `astrbot_plugin_mcops`／`MC 运维台`／`KNaiFen/astrbot_plugin_mcops`，同步切换数据目录（`plugin_data/astrbot_plugin_mcops`）、Dashboard Web API 前缀（`/astrbot_plugin_mcops/...`）、设置页标题（`MCOps 管理控制台`）、群内帮助与转发文案，以及 A 插件发行包名 `astrbot_plugin_mcops.zip`；保留 B 端 `mcai` 包与 CLI、`mcai-9` 协议、`mcai_windows_host-<版本>.zip` 与 Probe `0.8.0` 零破坏兼容，同步更新 `README.md` 与现行使用／设计／开发文档 |
+| 一键离线自动迁移脚本 `migrate_to_mcops.py` | 完整源码新增 `scripts/migrate_to_mcops.py`，支持以只读方式一次性将旧 `astrbot_plugin_mcai` 数据目录（`state.sqlite3` 经 SQLite 在线备份校验、四份运行时规则与 `knowledge/` 逐个比对 SHA-256）及配置，连同旧 `astrbot_mcgetter` 的 Schema 7 趋势库（升级至 Schema 8）与 `shared_group_sets` 监控共享／玩家通报规则合并迁入 `astrbot_plugin_mcops`；支持自动识别单平台适配器、`--dry-run` 预检、活库 WAL 拦截与 `--allow-uncheckpointed-wal` 安全合并、`--force` 备份及失败逆序回滚、自动跳过旧 RCON 凭据且不泄露任何密钥 |
+| 修复 `mcgetter` 群 scope `session:` 前缀迁移 | 修复 `scripts/migrate_mcgetter_db.py` 迁移旧 `mcgetter` v7 趋势库时保留 `session:<平台>:GroupMessage:<群号>` 前缀导致新插件按 `unified_msg_origin` 查不到旧服务器与历史趋势的问题；现自动剥离 `session:` 群 scope 前缀并补充回归测试，详见[离线自动迁移](operations.md#从旧版插件离线自动迁移) |
+
+## 0.23.1 发布说明
 
 0.23.1 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次改动涉及 **A 端（AstrBot 插件）**、**B 端（Windows 主机及托管窗口 `mcai tm`）** 与 **Probe `0.8.0`**（八个目标均已重编）。请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B；已安装旧版 Probe 的服如需使用 UTF-8 命令通道，请正常停服并用本版 B 包 `probe/` 中同一 Minecraft 版本和加载器的 `0.8.0` JAR 替换旧文件（未替换时自动回退托管控制台）；未装 Probe 的现代服（Java 17+、纯 ASCII `start.bat` 且实例 `encoding` 为 `auto`）如需生效控制台自动 UTF-8 代码页推断，请在停服后关闭并重开对应实例的托管窗口 `mcai tm`。下载及校验见 [GitHub Release v0.23.1](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.23.1)。
 

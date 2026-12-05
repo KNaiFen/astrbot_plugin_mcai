@@ -119,7 +119,7 @@ MAX_INCIDENT_NOTIFY_AGE = 1800
 MAX_INCIDENT_BATCH_LINES = 8
 ACK_EMOJI_ID = "476"
 HELP_TEXT = (
-    "MCAI 群命令指南\n"
+    "MCOps 群命令指南\n"
     "说明：任务名不含空格、最多 40 字；命令与参数间留空格；有唤醒前缀限制时请带前缀（默认 / ）或 @Bot；旧版 /mcai… 前缀暂作兼容保留。\n"
     "\n"
     "【AI 排障与任务】\n"
@@ -256,7 +256,7 @@ def command_typo_message(text):
         if candidate in AI_COMMANDS:
             suggestion = f"/{candidate} {more[0]}".strip() if more else f"/{candidate}"
             return (
-                f"MCAI 指令中间不加空格，你想使用的是不是 “{suggestion}” ？\n"
+                f"MCOps 指令中间不加空格，你想使用的是不是 “{suggestion}” ？\n"
                 "发送 “/aihelp” 可查看全部指令格式。"
             )
         if sub.isascii():
@@ -268,7 +268,7 @@ def command_typo_message(text):
                     f"你是不是想用 {guesses} ？发送 “/aihelp” 可查看全部指令。"
                 )
         return (
-            "请使用具体 MCAI 指令，例如查状态用 “/mc” ，建任务用 “/ainew 任务名 问题描述” ；"
+            "请使用具体 MCOps 指令，例如查状态用 “/mc” ，建任务用 “/ainew 任务名 问题描述” ；"
             "发送 “/aihelp” 可查看全部指令。"
         )
     if lower_head == "ai":
@@ -283,7 +283,7 @@ def command_typo_message(text):
         if candidate in AI_COMMANDS:
             suggestion = f"/{candidate} {more[0]}".strip() if more else f"/{candidate}"
             return (
-                f"MCAI 指令中间不加空格，你想使用的是不是 “{suggestion}” ？\n"
+                f"MCOps 指令中间不加空格，你想使用的是不是 “{suggestion}” ？\n"
                 "发送 “/aihelp” 可查看全部指令格式。"
             )
         return None
@@ -367,7 +367,7 @@ def forwarded_text(text, bot_id):
     parts = text if isinstance(text, (list, tuple)) else (text,)
     return Nodes(
         [
-            Node(uin=str(bot_id), name="MCAI", content=[Plain(subpart)])
+            Node(uin=str(bot_id), name="MCOps", content=[Plain(subpart)])
             for item in parts
             for subpart in message_parts(item)
         ]
@@ -415,7 +415,7 @@ class MCAI(Star):
         context = self.context
         self.config_write_lock = asyncio.Lock()
         self.store = Store(
-            Path(get_astrbot_data_path()) / "plugin_data" / "astrbot_plugin_mcai"
+            Path(get_astrbot_data_path()) / "plugin_data" / "astrbot_plugin_mcops"
         )
         for name in A_LOGS:
             rotate(self.store.directory / name, time.time())
@@ -918,7 +918,7 @@ class MCAI(Star):
                     lines.append("- " + line)
                 if len(batch) > MAX_INCIDENT_BATCH_LINES:
                     lines.append(
-                        f"… 另有 {len(batch) - MAX_INCIDENT_BATCH_LINES} 条事件，请前往 MCAI 设置页「故障与告警」查看完整记录。"
+                        f"… 另有 {len(batch) - MAX_INCIDENT_BATCH_LINES} 条事件，请前往 MCOps 设置页「故障与告警」查看完整记录。"
                     )
                 if any(not row.get("recovered") for row in batch):
                     lines.append(

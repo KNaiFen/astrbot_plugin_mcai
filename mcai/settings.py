@@ -222,22 +222,22 @@ class Settings:
             ("management/modrinth", self.modrinth, ["POST"]),
         ):
             plugin.context.register_web_api(
-                "/astrbot_plugin_mcai/" + route,
+                "/astrbot_plugin_mcops/" + route,
                 self.handler(handler),
                 methods,
-                "MCAI 设置与诊断",
+                "MCOps 设置与诊断",
             )
         plugin.context.register_web_api(
-            "/astrbot_plugin_mcai/diagnostics/file",
+            "/astrbot_plugin_mcops/diagnostics/file",
             self.diagnostic_file,
             ["GET"],
-            "MCAI 诊断下载",
+            "MCOps 诊断下载",
         )
         plugin.context.register_web_api(
-            "/astrbot_plugin_mcai/management/attachment",
+            "/astrbot_plugin_mcops/management/attachment",
             self.attachment,
             ["GET"],
-            "MCAI 故障留证附件下载",
+            "MCOps 故障留证附件下载",
         )
 
     def handler(self, callback):

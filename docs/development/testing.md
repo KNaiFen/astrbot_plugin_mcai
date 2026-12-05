@@ -92,9 +92,9 @@ tests/test_plan_continuation.py::test_one_approval_runs_three_observed_batches_w
 
 开展真实模型、本地 OneBot 与真实隔离 MC 服务端的端到端（E2E）实测时，遵守以下约定：
 
-- **禁用固定对话脚本，采用真实用户动态交互。** 不写死固定群聊脚本机械回放，而是向执行测试的代理提供明确目标、故障背景与验收准则，由其在真实流程中实时扮演管理员（及按需扮演普通群成员）逐条阅读 MCAI 的群回复，现场决定何时用 `/aisay` 插话纠偏、追问深挖、驳回或 `/aiapply` 批准方案；不向被测 Agent 剧透内部工具名或参数，同时顺带核验群消息与待批卡片是否保持通俗简明的人话风格。
+- **禁用固定对话脚本，采用真实用户动态交互。** 不写死固定群聊脚本机械回放，而是向执行测试的代理提供明确目标、故障背景与验收准则，由其在真实流程中实时扮演管理员（及按需扮演普通群成员）逐条阅读 MCOps 的群回复，现场决定何时用 `/aisay` 插话纠偏、追问深挖、驳回或 `/aiapply` 批准方案；不向被测 Agent 剧透内部工具名或参数，同时顺带核验群消息与待批卡片是否保持通俗简明的人话风格。
 - **主模型上下文窗口默认使用真实生产口径 `272K`。** 常规真实端到端测试将主模型配置为 `max_context_tokens: 272000`，不用 40K/48K 这类生产不会配置的极短窗口代替常规联调；仅当专门压测小窗口压缩边界时才显式缩小窗口并在报告中注明。长程测试优先在现有隔离服副本上叠加多层真实疑难故障，并在途中不定时穿插 `/aisay` 拉伸上下文，考察长程记忆、来源隔离与缓存命中表现。
-- **API 持续自动重试窗口设为 10 分钟。** 隔离插件配置将 `model_failure_pause_minutes` 设为 `10`，让 MCAI 真实走满 10 分钟持续自动重试流程；只有连续失败满 10 分钟触发自动暂停才判定上游测试通道不可用，避免被短时 503 或代理抖动过早拦停。
+- **API 持续自动重试窗口设为 10 分钟。** 隔离插件配置将 `model_failure_pause_minutes` 设为 `10`，让 MCOps 真实走满 10 分钟持续自动重试流程；只有连续失败满 10 分钟触发自动暂停才判定上游测试通道不可用，避免被短时 503 或代理抖动过早拦停。
 - **严格隔离、严禁泄露凭据与及时清场。** 开始前检查已有临时案例、目录和产物，优先复用只读素材（如 `runtime/test-servers/`，测试前后核对原始文件 SHA-256 零变动）；所有监听端口仅绑定 `127.0.0.1`，运行时规则须来自当前待测版本模板，严禁在日志、终端输出或报告中泄露任何 API Key、Token、密码或私有地址。每个案例结束后立即停止全部测试进程、确认端口释放并恢复 `%LOCALAPPDATA%\MCAI\host-location.json` 等外部指向，清理本次生成的无用环境、服副本、日志、缓存与临时构建产物，默认仅保留脱敏后的验证记录和最小必要证据，并核对磁盘占用与 `git status` 干净；确需暂留的大体积资料注明位置、用途和清理时机，用完即清理。保留项目内的回归测试及用户的数据、配置和存档。
 
 ## 场景清单
@@ -132,6 +132,7 @@ tests/test_plan_continuation.py::test_one_approval_runs_three_observed_batches_w
 | 定时维护与数据管理 | 计划审核、时段恢复、在线备份恢复保存、保留份数、任务清理保护、数据库压缩和按月日志清理 | `test_schedules.py`、`test_data_maintenance.py` |
 | 服务器监控 | 无 B 启动与热切换、目标消歧、主子群共享、三路配置保存、采样来源变更、故障间隔、趋势 PNG 与玩家通知过期 | `test_monitor_commands.py`、`test_monitor_database.py`、`test_monitor_service.py`、`test_data_maintenance.py` |
 | mcgetter 离线迁移 | SQLite v7 到 v8、群范围重映射、保留编号和趋势、冲突保护及备份 | `test_migrate_mcgetter_db.py` |
+| MCOps 离线迁移 | 源文件保护、未 checkpoint 的 WAL 数据迁入、配置凭据不进入报告、目标备份与失败回滚 | `test_migrate_to_mcops.py` |
 | A/B 分包 | A ZIP 包含监控模块、字体与许可；解包后可导入并渲染 PNG；B ZIP 及 setuptools 包发现排除监控 | `test_release_packaging.py` |
 | 只读群命令与群附件 | 实例和 Probe 状态、问答权限及独立后台任务、`/aiask` 主备切换与冷却共享、`nbt_scan`后台跟踪与结束取消、附件来源和大小限制、引用身份、图片识别主备切换与仅传文字 | `test_readonly_commands.py`、`test_group_attachments.py` |
 | 模型恢复、用量及结果完整性 | 启动恢复、长输入预算与归档主备切换重试、持续重试与主备自动切换／冷却探测／双挂告警／超时暂停续接／异构协议兼容、审核主备切换与协议错隔离、主请求和审核拒绝未完成输出、任务与每日用量、费用估算和上限续期 | `test_continuous_api_retry.py`、`test_model_request_integrity.py`、`test_model_usage.py`、`test_model_recovery_summary.py` |
