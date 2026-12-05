@@ -16,6 +16,7 @@
     <nav class="settings-nav" aria-label="设置分类">
       <a href="#servers" aria-current="location"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>运行概览</a>
       <a href="#server-configs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="var(--page)"/><circle cx="15" cy="12" r="2" fill="var(--page)"/><circle cx="10" cy="17" r="2" fill="var(--page)"/></svg>服务端配置</a>
+      <a href="#monitor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h18M4 13l4-4 4 4 6-7 2 2"/></svg>服务器监控</a>
       <a href="#maintenance"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>定时维护</a>
       <a href="#tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zM8 9h8M8 13h5"/></svg>任务看板</a>
       <a href="#incidents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-3 7-9V5l-7-3-7 3v8c0 6 7 9 7 9zm0-15v5m0 3h.01"/></svg>故障与告警</a>
@@ -39,7 +40,7 @@
           <div class="panel">
             <h3 class="group-title">连接参数</h3>
             <div class="setting-group">
-              <label>B 地址<input name="host_url" type="url" required placeholder="https://公网IP:端口"></label>
+              <label>B 地址<input name="host_url" type="url" placeholder="https://公网IP:端口"></label>
               <label>共享令牌<input name="host_token" type="password" autocomplete="new-password" placeholder="留空保留已保存令牌"></label>
               <label>证书 SHA-256 指纹<input name="host_fingerprint" spellcheck="false"></label>
             </div>
@@ -410,6 +411,39 @@
             </div>
           </form>
         </dialog>
+      </section>
+      <section id="monitor" class="settings-section" aria-labelledby="monitor-title" hidden>
+        <header class="section-heading"><h2 id="monitor-title">服务器监控</h2><p>按群维护外置服和已绑定托管服。仅使用外置服时可留空 B 地址。</p></header>
+        <div class="panel">
+          <div class="actions"><button type="button" id="monitor-refresh" class="secondary">刷新服务器清单</button></div>
+          <p id="monitor-b-status" role="status"></p>
+          <div id="monitor-scopes"></div>
+          <form id="monitor-server-form">
+            <h3 id="monitor-server-title">添加或绑定服务器</h3>
+            <datalist id="monitor-scope-options"></datalist>
+            <div class="setting-group">
+              <label>群 scope<input name="scope_id" list="monitor-scope-options" placeholder="平台ID:GroupMessage:群号" required></label>
+              <label>操作<select name="action">
+                <option value="add_external">添加外置服</option><option value="bind_managed">绑定 B 实例</option>
+                <option value="upgrade_to_managed">原地升级为托管服</option><option value="unbind_managed">解绑为外置服</option>
+                <option value="update">编辑服务器</option><option value="delete">归档</option><option value="purge">彻底删除</option>
+              </select></label>
+              <label>服务器 ID 或名称<input name="identifier"></label>
+              <label>B 实例<select name="instance_id"></select></label>
+              <label>显示名<input name="name"></label>
+              <label>公开地址<input name="host" placeholder="例如 play.example.com:25565"></label>
+            </div>
+            <div class="actions"><button type="submit">执行服务器操作</button></div>
+          </form>
+        </div>
+        <form id="monitor-settings-form" class="panel">
+          <h3>群共享与玩家进出通报</h3>
+          <p>群可填群号或完整 scope；完整 scope 将规则限定在一个平台实例。多个群或服务器 ID 用空格或逗号分隔。</p>
+          <h4>群共享</h4><div id="monitor-shares"></div>
+          <div class="actions"><button type="button" id="monitor-add-share" class="secondary">添加共享关系</button></div>
+          <h4>玩家进出通报</h4><div id="monitor-extras"></div>
+          <div class="actions"><button type="button" id="monitor-add-extra" class="secondary">添加通报规则</button><button type="submit">保存监控设置</button></div>
+        </form>
       </section>
       <section id="storage" class="settings-section" aria-labelledby="storage-title">
         <header class="section-heading">

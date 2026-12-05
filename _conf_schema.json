@@ -1,5 +1,7 @@
 {
-  "host_url": {"description": "MC 控制程序 HTTPS 地址，如 https://公网IP:映射端口", "type": "string", "default": "https://127.0.0.1:18765"},
+  "host_url": {"description": "MC 控制程序 HTTPS 地址，如 https://公网IP:映射端口；仅监控外置服时留空", "type": "string", "default": ""},
+  "monitor_group_extras": {"description": "监控群的玩家进出通报设置", "type": "list", "default": []},
+  "monitor_group_shares": {"description": "同平台的监控主群和子群关系", "type": "list", "default": []},
   "host_token": {"description": "控制程序共享令牌", "type": "string", "secret": true},
   "host_fingerprint": {"description": "B 启动时显示的证书 SHA-256 指纹", "type": "string", "default": ""},
   "curseforge_api_key": {"description": "CurseForge 官方 API 密钥；只在 A 端访问外网", "type": "string", "secret": true, "default": ""},

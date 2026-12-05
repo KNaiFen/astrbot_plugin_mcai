@@ -30,6 +30,11 @@
 | [`org.ow2.asm:asm-commons:9.11.1`](https://repo.maven.apache.org/maven2/org/ow2/asm/asm-commons/9.11.1/asm-commons-9.11.1.jar) | BSD-3-Clause | `6a5095ec53726156a78b2cd2efd45bc4e877754eca7c234f61224a53d6bfa661` |
 | [`org.ow2.asm:asm-util:9.11.1`](https://repo.maven.apache.org/maven2/org/ow2/asm/asm-util/9.11.1/asm-util-9.11.1.jar) | BSD-3-Clause | `23fdffacdfc38f447cbd8b80e058f462451fa5d4709e437067d530fa6513579d` |
 
+## A 端服务器监控与趋势出图
+
+- **`NotoSansCJKsc-Regular.subset.otf`**：简体中文趋势图字体子集，采用 SIL OFL-1.1；许可全文随字体放在 `mcai/monitor/assets/NotoSansCJK-LICENSE.txt`。字体和许可只随 A 插件安装包分发，B ZIP 与 wheel 不收录。
+- Python 依赖由 A 安装，保留各发行包的许可：[aiosqlite](https://github.com/omnilib/aiosqlite/blob/main/LICENSE)（MIT，异步 SQLite）、[mcstatus](https://pypi.org/project/mcstatus/#license)（Apache-2.0，Minecraft Java 状态查询）、[Pillow](https://pypi.org/project/pillow/)（MIT-CMU，绘制 PNG）、[tzdata](https://github.com/python/tzdata/blob/master/LICENSE)（Apache-2.0，提供 IANA 时区数据）。
+
 ## 审核与重试设计参考
 
 上下文计数复用AstrBot的字符估算，以真实API输入用量校准；不附加分词运行库或词表。当前行为和估算边界见[状态与恢复设计](../design/storage-and-recovery.md#操作与后台任务)。

@@ -58,4 +58,4 @@ npm install --prefix runtime/probe-client --proxy=http://127.0.0.1:7890 --no-aud
 
 Python的HTTPS、任务去重、取消／修复协作、会话错误、分页、大字段及真实AstrBot runner由 `tests/test_probe.py`、`tests/test_agent_edges.py`验证。完整基线见[测试说明](testing.md)。
 
-`python scripts/test_probe_host.py` 在隔离 Fabric 1.20.1 安装目录验证真实 HTTPS→ConPTY→MOD，含重连去重、取消确认和停服备份修复；加 `--recovery` 验证强杀／重启 B 时原 MC 进程与采样重连不重采。核心 Java 校验 `CoreChecks` 可随时由 `python scripts/verify.py --mode static` 单独执行。该脚本会修改测试实例文件，先完成安装版准备，不能指向生产实例。
+`python scripts/test_probe_host.py` 在隔离 Fabric 1.20.1 安装目录验证 HTTPS 到 Probe 收件箱的原会话回执及零控制台请求命令，包含重连去重、取消确认和停服备份修复；加 `--recovery` 验证强杀／重启 B 时原 MC 进程和采样继续运行，重连不重采。`test_probe_servers.py` 另核对纯收件箱、控制台回退及双入口幂等。核心 Java 校验 `CoreChecks` 可随时由 `python scripts/verify.py --mode static` 执行。实服脚本会修改测试实例文件，先完成隔离安装，不能指向生产实例。

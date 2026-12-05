@@ -180,8 +180,18 @@ def a_storage(directory, workspace):
             ("workspaces", workspace),
         )
     }
+    # Only A ships the trend database implementation.
+    from .monitor.storage_migration import open_readonly_sqlite
+
+    trend_path = directory / "trends.sqlite3"
+    trends = database_usage(trend_path)
+    trends["reclaimable_bytes"] = 0
+    if trend_path.is_file():
+        with closing(open_readonly_sqlite(trend_path)) as db:
+            trends["reclaimable_bytes"] = free_pages_bytes(db)
     categories = {
         "traces": traces,
+        "trends": trends,
         "audit": audit_usage(directory / "audit.jsonl", deadline),
         "state": database_usage(directory / "state.sqlite3"),
         **directories,

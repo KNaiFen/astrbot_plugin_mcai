@@ -14,13 +14,18 @@ from pathlib import Path
 import aiohttp
 from astrbot.api import AstrBotConfig
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
-from astrbot.api.message_components import At, Node, Nodes, Plain, Reply
+from astrbot.api.message_components import At, Image, Node, Nodes, Plain, Reply
 from astrbot.api.star import Context, Star
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 from .mcai.astrbot_agent import AstrBotAgent
 from .mcai.attachments import message_attachments, receive_attachments, recognize_image
-from .mcai.client import HostClient, RemoteError
+from .mcai.client import (
+    HostClient,
+    RemoteError,
+    UnconfiguredHostClient,
+    is_host_configured,
+)
 from .mcai.configuration import (
     allowed_group_ids,
     host_offline_route,
@@ -31,6 +36,33 @@ from .mcai.downloads import Downloads
 from .mcai.jobs import Jobs
 from .mcai.memory_job import MemoryJob
 from .mcai.model_usage import parse_prices, task_usage
+from .mcai.monitor.config_store import MonitorConfigManager
+from .mcai.monitor.database import AmbiguousPurgeTargetError, TrendDatabase
+from .mcai.monitor.formatters import (
+    format_all_server_ids,
+    format_ambiguous_purge_message,
+    format_binding,
+    format_cleanup_message,
+    format_server_address,
+    format_status,
+    format_target,
+    format_trend_range,
+)
+from .mcai.monitor.mcdata_args import parse_mcdata_arguments
+from .mcai.monitor.monitor_service import MonitorService
+from .mcai.monitor.server_address import ServerAddressError, parse_server_address
+from .mcai.monitor.server_match import match_server
+from .mcai.monitor.server_target import (
+    ServerTarget,
+    TargetResolver,
+    normalize_instance_id,
+)
+from .mcai.monitor.status_provider import (
+    CompositeStatusProvider,
+    ManagedProbeProvider,
+    McstatusProvider,
+)
+from .mcai.monitor.trend_service import TrendService
 from .mcai.monthly_logs import A_LOGS, rotate
 from .mcai.paths import workspace_root
 from .mcai.plans import approval_command, plan_sections, schedule_time
@@ -38,7 +70,11 @@ from .mcai.readonly import answer_question, server_status
 from .mcai.runtime_rules import install_rules
 from .mcai.storage import Store
 from .mcai.tasks import (
+    AI_COMMAND_SUFFIXES,
+    AI_COMMANDS,
     FORCE_ACTIONS,
+    LEGACY_AI_COMMANDS,
+    MC_COMMANDS,
     SERVER_ACTIONS,
     Tasks,
     format_delay_label,
@@ -49,29 +85,33 @@ from .mcai.tasks import (
 from .mcai.tracing import trace_event
 from .mcai.workspace import Workspace
 
-COMMAND_SUFFIXES = (
-    "new",
-    "run",
-    "cmd",
-    "say",
-    "saymode",
-    "apply",
-    "stop",
-    "done",
-    "status",
-    "help",
-    "resume",
-    "list",
-    "plan",
-    "pause",
-    "server",
-    "switch",
-    "ask",
-    "schedule",
+ALL_COMMANDS = AI_COMMANDS | LEGACY_AI_COMMANDS.keys() | MC_COMMANDS
+MEMBER_COMMANDS = frozenset(
+    {
+        "aisay",
+        "aistatus",
+        "aihelp",
+        "ailist",
+        "aiplan",
+        "aiask",
+        "mc",
+        "mclist",
+        "mcdata",
+        "mcget",
+        "mcids",
+        "mcschedule",
+    }
 )
-COMMANDS = {f"ai{suffix}" for suffix in COMMAND_SUFFIXES}
-LEGACY_COMMANDS = {f"mcai{suffix}": f"ai{suffix}" for suffix in COMMAND_SUFFIXES}
-ALL_COMMANDS = COMMANDS | set(LEGACY_COMMANDS)
+MOVED_HARD_COMMANDS = {
+    f"{prefix}{old}": new
+    for prefix in ("ai", "mcai")
+    for old, new in (
+        ("server", "mc"),
+        ("switch", "mcswitch"),
+        ("cmd", "mccmd"),
+        ("schedule", "mcschedule"),
+    )
+}
 HELP_ALIASES = frozenset({"ai"})
 GROUP_MESSAGE_PART_LIMIT = 1800
 DEFAULT_GROUP_FORWARD_THRESHOLD = 400
@@ -82,9 +122,7 @@ HELP_TEXT = (
     "MCAI 群命令指南\n"
     "说明：任务名不含空格、最多 40 字；命令与参数间留空格；有唤醒前缀限制时请带前缀（默认 / ）或 @Bot；旧版 /mcai… 前缀暂作兼容保留。\n"
     "\n"
-    "【快速查询（不建任务）】\n"
-    "• 查服务端状态（群成员，不调用模型）：\n"
-    "  “/aiserver [实例ID]” （例： “/aiserver” 或 “/aiserver cti” ）\n"
+    "【AI 排障与任务】\n"
     "• 只读 AI 问答（默认仅管理员，不改文件不发命令）：\n"
     "  “/aiask 问题” （例： “/aiask cti服现在 TPS 为什么下降了？” ）\n"
     "\n"
@@ -102,21 +140,26 @@ HELP_TEXT = (
     "  “/aisaymode 任务名 false” （暂停普通成员补充）\n"
     "  “/aisaymode 任务名 true” （恢复开启；管理员始终可用 “/aisay 任务名 内容” ）\n"
     "\n"
-    "【查看进度、方案与定时计划】\n"
+    "【查看进度与方案】\n"
     "• 活动任务列表（群成员）： “/ailist [页码]” （省略页码默认第 1 页）\n"
     "• 任务进度与用量（群成员）： “/aistatus 任务名”\n"
     "• 待批或已批方案（群成员）： “/aiplan 任务名”\n"
-    "• 查看定时计划（群成员）： “/aischedule list”\n"
-    "• 管理定时计划（管理员）： “/aischedule pause|resume|delete 编号” （编号从 list 获取）\n"
     "\n"
     "【审批与任务控制（仅管理员）】\n"
-    "• 直接启停服务端： “/aiswitch 实例ID start|stop|restart|forcestop|forcerestart [confirm]” （强制动作先不带 confirm，按提示确认；实例 ID 用 “/aiserver” 查询）。\n"
-    "• 直接发送控制台命令：换行写 “/aicmd 实例ID” 后在下一行写单行命令（如 spark tps 或 /spark tps），也兼容单行 “/aicmd 实例ID 命令” （不经审核并同步返回本次新增输出；停服和重启请用 “/aiswitch” ）。\n"
     "• 批准待执行方案： “/aiapply 短码” （3 位短码，例： “/aiapply 9F2” ）；本群仅有一条 /airun 待批方案时可直接发 “/aiapply” ；罕见重码时可带任务名 “/aiapply 任务名 短码” 。\n"
     "• 暂停任务进度： “/aipause 任务名” （保留服务端占用与进度）\n"
     "• 续接暂停任务： “/airesume 任务名” （会一并读取暂停期间保存的补充）\n"
     "• 中止任务： “/aistop 任务名” （停止排查并释放服务端，不归档经验）\n"
     "• 结束任务： “/aidone 任务名 [归档|不归档]” （暂停或有未完成多轮方案时默认仅收尾，否则默认验收并归档；也支持 --archive／--no-archive／手动）。\n"
+    "\n"
+    "【MC 监控与控服】\n"
+    "• 群成员： “/mc [目标]” 查状态， “/mclist” 列在用服务器， “/mcget 目标” 查地址， “/mcids” 列全部编号。\n"
+    "• 趋势： “/mcdata [目标] [时间]” ，例如 “/mcdata 1 12h” 或 “/mcdata 7d” 。\n"
+    "• 定时计划：群成员使用 “/mcschedule list” ，管理员使用 “/mcschedule pause|resume|delete 编号” 。\n"
+    "• 管理员： “/mcadd 名称 地址” 、 “/mcbind B实例ID [显示名] [公开地址]” 、 “/mcbind upgrade 目标 B实例ID” 、 “/mcunbind 目标 [外置地址]” 。\n"
+    "• 管理员： “/mcup 目标 新名称|新地址” 、 “/mcdel 目标” 归档、 “/mcpurge 目标” 清除历史、 “/mccleanup” 清理陈旧外置服。\n"
+    "• 启停托管服： “/mcswitch 目标 start|stop|restart|forcestop|forcerestart [confirm]” ，强制动作按提示确认。\n"
+    "• 控制台： “/mccmd 目标 命令” ，也可把命令写在下一行。停服与重启请用 “/mcswitch” 。\n"
     "\n"
     "【帮助】\n"
     "• 查看本帮助： “/ai” 或 “/aihelp”"
@@ -126,15 +169,15 @@ HELP_TEXT = (
 def canonical_command(name: str) -> str:
     if name in HELP_ALIASES:
         return "aihelp"
-    return LEGACY_COMMANDS.get(name, name)
+    return LEGACY_AI_COMMANDS.get(name, name)
 
 
-def parse_aicmd(raw_text: str) -> tuple[str, str]:
+def parse_mccmd(raw_text: str) -> tuple[str, str]:
     usage = (
-        "用法：\n/aicmd 实例ID\n命令\n"
-        "（也兼容单行 “/aicmd 实例ID 命令” ，命令前带不带 / 均可）。\n"
-        "例：\n/aicmd cti\nspark tps\n"
-        "请用 “/aiserver” 查询实例 ID。"
+        "用法：\n/mccmd 实例ID\n命令\n"
+        "（也兼容单行 “/mccmd 实例ID 命令” ，命令前带不带 / 均可）。\n"
+        "例：\n/mccmd cti\nspark tps\n"
+        "请用 “/mc” 查询实例 ID。"
     )
     normalized = raw_text.strip().replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
@@ -174,9 +217,11 @@ def _is_one_edit(left: str, right: str) -> bool:
 
 
 def _close_suffix_commands(sub: str, *, allow_fuzzy: bool) -> list[str]:
-    candidates = [s for s in COMMAND_SUFFIXES if _is_one_edit(sub, s)]
+    candidates = [s for s in AI_COMMAND_SUFFIXES if _is_one_edit(sub, s)]
     if allow_fuzzy:
-        for item in difflib.get_close_matches(sub, COMMAND_SUFFIXES, n=2, cutoff=0.6):
+        for item in difflib.get_close_matches(
+            sub, AI_COMMAND_SUFFIXES, n=2, cutoff=0.6
+        ):
             if item not in candidates:
                 candidates.append(item)
     return [f"ai{item}" for item in candidates[:2]]
@@ -191,22 +236,24 @@ def command_typo_message(text):
         return None
     head, *rest = stripped.split(maxsplit=1)
     tail = rest[0] if rest else ""
+    lower_head = head.lower()
+    if moved := MOVED_HARD_COMMANDS.get(lower_head):
+        return f"“/{head}” 已归入 /mc 系列，请改用 “/{moved}” 。"
     if head in ALL_COMMANDS:
         if not has_slash:
             return None
         target = canonical_command(head)
         corrected = f"/{target} {tail}".strip() if tail else f"/{target}"
         return f"多输入了一个 / （或 @Bot 时无需再加 /），请发送 “{corrected}” 。"
-    lower_head = head.lower()
     if lower_head == "mcai":
         if not tail:
             return (
                 "指令前缀已改为 /ai，请在 ai 后直接接子命令（不加空格），例如查看帮助请发送 “/aihelp” ，"
-                "查看服务端状态请发送 “/aiserver” 。"
+                "查看服务端状态请发送 “/mc” 。"
             )
         sub, *more = tail.split(maxsplit=1)
         candidate = "ai" + sub.lower()
-        if candidate in COMMANDS:
+        if candidate in AI_COMMANDS:
             suggestion = f"/{candidate} {more[0]}".strip() if more else f"/{candidate}"
             return (
                 f"MCAI 指令中间不加空格，你想使用的是不是 “{suggestion}” ？\n"
@@ -221,7 +268,7 @@ def command_typo_message(text):
                     f"你是不是想用 {guesses} ？发送 “/aihelp” 可查看全部指令。"
                 )
         return (
-            "请使用具体 MCAI 指令，例如查状态用 “/aiserver” ，建任务用 “/ainew 任务名 问题描述” ；"
+            "请使用具体 MCAI 指令，例如查状态用 “/mc” ，建任务用 “/ainew 任务名 问题描述” ；"
             "发送 “/aihelp” 可查看全部指令。"
         )
     if lower_head == "ai":
@@ -233,7 +280,7 @@ def command_typo_message(text):
             return None
         sub, *more = tail.split(maxsplit=1)
         candidate = "ai" + sub.lower()
-        if candidate in COMMANDS:
+        if candidate in AI_COMMANDS:
             suggestion = f"/{candidate} {more[0]}".strip() if more else f"/{candidate}"
             return (
                 f"MCAI 指令中间不加空格，你想使用的是不是 “{suggestion}” ？\n"
@@ -247,7 +294,7 @@ def command_typo_message(text):
     matched = next(
         (
             cmd
-            for cmd in sorted(ALL_COMMANDS, key=len, reverse=True)
+            for cmd in sorted(ALL_COMMANDS - {"mc"}, key=len, reverse=True)
             if lower_head.startswith(cmd)
         ),
         None,
@@ -366,6 +413,7 @@ class MCAI(Star):
     async def initialize(self):
         config = self.config
         context = self.context
+        self.config_write_lock = asyncio.Lock()
         self.store = Store(
             Path(get_astrbot_data_path()) / "plugin_data" / "astrbot_plugin_mcai"
         )
@@ -384,10 +432,12 @@ class MCAI(Star):
         self.tasks = Tasks(
             self.store,
             HostClient(
-                config["host_url"],
-                config["host_token"],
+                config["host_url"].strip(),
+                config.get("host_token", ""),
                 config.get("host_fingerprint", ""),
-            ),
+            )
+            if is_host_configured(config)
+            else UnconfiguredHostClient(),
             AstrBotAgent(
                 context,
                 config.get("provider_id", ""),
@@ -459,6 +509,27 @@ class MCAI(Star):
                 store_dir=self.store.directory,
             ),
         )
+        self.trend_db = TrendDatabase(self.store.directory / "trends.sqlite3")
+        self.monitor_config = MonitorConfigManager(
+            config,
+            self.config_write_lock,
+            publish=lambda snapshot: self.monitor_service.set_config(snapshot),
+        )
+        self.monitor_service = MonitorService(
+            self.trend_db,
+            CompositeStatusProvider(
+                McstatusProvider(), ManagedProbeProvider(self.monitor_request)
+            ),
+            config=self.monitor_config.snapshot,
+            notification_sink=self.queue_player_notice,
+        )
+        self.trend_service = TrendService(self.trend_db)
+        self.target_resolver = TargetResolver(self.monitor_instances)
+        await self.trend_db.initialize()
+        self.monitor_worker = asyncio.create_task(
+            self.monitor_service.run_sampling_loop()
+        )
+
         from .mcai.settings import Settings
 
         self.settings = Settings(
@@ -579,7 +650,11 @@ class MCAI(Star):
     async def ask(self, event, identity, question, *, is_admin=False):
         sender = event.get_sender_id()
         current = self.tasks.client
-        client = HostClient(current.url, current.token, current.fingerprint)
+        client = (
+            HostClient(current.url, current.token, current.fingerprint)
+            if getattr(current, "configured", True)
+            else UnconfiguredHostClient()
+        )
         ack_task = asyncio.create_task(self.acknowledge_ask(event, identity))
         cancelled = False
         try:
@@ -676,6 +751,8 @@ class MCAI(Star):
 
     async def poll_incidents(self, routes, *, now=None):
         client = self.tasks.client
+        if not getattr(client, "configured", True):
+            return
         dedicated = host_offline_route(
             self.config.get("host_offline_route", ""), self.config.get("group_ids", [])
         )
@@ -915,11 +992,11 @@ class MCAI(Star):
                 return "\n".join(lines) or "当前没有定时计划。"
             if not parts or parts[0] not in ("pause", "resume", "delete"):
                 raise ValueError(
-                    "用法：“/aischedule list” 查看定时计划，或管理员使用 “/aischedule pause|resume|delete 编号” （编号可从 list 获取）。"
+                    "用法：“/mcschedule list” 查看定时计划，或管理员使用 “/mcschedule pause|resume|delete 编号” （编号可从 list 获取）。"
                 )
             if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{32}", parts[1]):
                 raise ValueError(
-                    f"请提供正确的 32 位定时计划编号（可先用 “/aischedule list” 查看）。\n用法：“/aischedule {parts[0]} 编号”"
+                    f"请提供正确的 32 位定时计划编号（可先用 “/mcschedule list” 查看）。\n用法：“/mcschedule {parts[0]} 编号”"
                 )
             if not is_admin:
                 raise ValueError("只有管理员可暂停、恢复或删除定时计划。")
@@ -1047,6 +1124,262 @@ class MCAI(Star):
             external_notices=image_notices,
         )
 
+    async def monitor_request(self, method, path, **kwargs):
+        return await self.tasks.client.request(method, path, **kwargs)
+
+    async def monitor_instances(self):
+        return await self.monitor_request("GET", "/instances", once=True)
+
+    async def queue_player_notice(self, target_umo, text):
+        now = time.time()
+        key = f"mc-player-{uuid.uuid4().hex}"
+        self.store.save(
+            "outbox",
+            key,
+            {
+                "id": key,
+                "task": None,
+                "origin": target_umo,
+                "mention": None,
+                "text": text,
+                "sent": False,
+                "category": "player_notice",
+                "created_at": now,
+                "expires_at": now + 900,
+            },
+        )
+        self.tasks.wake_outbox()
+
+    def require_monitor_write(self, scope_id):
+        if self.monitor_service.group_sharing.is_child_scope_id(scope_id):
+            raise ValueError("共享子群只读，请到主群管理服务器或执行控制操作")
+
+    async def change_monitor_server(self, scope, action, fields):
+        db = self.trend_db
+        self.require_monitor_write(scope)
+        identifier = fields.get("identifier", "")
+        if action in ("bind_managed", "upgrade_to_managed"):
+            instance = normalize_instance_id(fields["instance_id"])
+            async with asyncio.timeout(5):
+                instances = await self.monitor_instances()
+            if not any(row["instance"] == instance for row in instances):
+                raise ValueError("B 端实例不存在，请核对实例 ID")
+            self.require_monitor_write(scope)
+            if action == "bind_managed":
+                row = await db.bind_managed_server(
+                    scope,
+                    fields.get("name") or instance,
+                    instance,
+                    host=fields.get("host", ""),
+                )
+            else:
+                row = await db.upgrade_external_to_managed(scope, identifier, instance)
+        elif action == "add_external":
+            row = await db.add_server(scope, fields["name"], fields["host"])
+        elif action == "unbind_managed":
+            row = await db.unbind_managed_server(
+                scope, identifier, fallback_host=fields.get("host")
+            )
+        elif action == "update":
+            row = await db.update_server(
+                scope, identifier, fields.get("name"), fields.get("host")
+            )
+        elif action == "delete":
+            row = await db.delete_server(scope, identifier)
+        elif action == "purge":
+            try:
+                row = await db.purge_server(scope, identifier)
+            except AmbiguousPurgeTargetError as exc:
+                raise ValueError(
+                    format_ambiguous_purge_message(identifier, exc.matches)
+                ) from exc
+        else:
+            raise ValueError("不支持的服务器操作")
+        if row is None:
+            raise ValueError("未找到服务器，请核对名称或 ID")
+        if action != "update" or "host" in fields:
+            self.monitor_service.invalidate_baseline(scope, row["id"])
+        return row
+
+    async def resolve_monitor_target(
+        self, scope, identifier, is_admin, *, allow_direct=False
+    ):
+        target = await self.target_resolver.resolve(
+            scope,
+            identifier,
+            await self.trend_db.get_all_servers(scope),
+            is_admin=is_admin,
+            allow_direct=allow_direct,
+        )
+        if target is None:
+            raise ValueError("未找到服务器，请用 “/mc” 查看本群服务器")
+        return target
+
+    async def cleanup_monitor_servers(self, scope):
+        rows = await self.trend_db.cleanup_stale_servers(scope)
+        for row in rows:
+            self.monitor_service.invalidate_baseline(scope, row["id"])
+        return rows
+
+    async def monitor_text(self, command, tail, access, is_admin, trace_id):
+        scope = access.data_scope_id
+        if command == "mc" and tail:
+            target = await self.resolve_monitor_target(
+                scope, tail, is_admin, allow_direct=True
+            )
+            if target.source_kind == "external":
+                snapshot = await self.monitor_service.query_snapshot(
+                    target, include_players=True
+                )
+                return format_status(target, snapshot, include_players=True)
+            return await server_status(
+                self.tasks.client,
+                self.store,
+                "server-" + trace_id,
+                target.managed_instance,
+                is_admin,
+                label=format_target(target),
+                public_host=target.host,
+            )
+        if command in ("mc", "mclist"):
+            if tail:
+                raise ValueError("用法：“/mclist” 列出本群在用服务器")
+            removed = (
+                await self.cleanup_monitor_servers(scope)
+                if command == "mc" and not access.is_child
+                else []
+            )
+            servers = await self.trend_db.get_all_servers(scope)
+            listing = "\n".join(
+                format_target(ServerTarget.from_record(scope, row))
+                for row in servers.values()
+            )
+            text = listing or "本群暂无在用服务器。"
+            return f"{format_cleanup_message(removed)}\n\n{text}" if removed else text
+        if command == "mcids":
+            if tail:
+                raise ValueError("用法：“/mcids” 列出全部在用和已删除的服务器")
+            return format_all_server_ids(
+                await self.trend_db.get_all_servers(scope, include_deleted=True)
+            )
+        if command == "mcget":
+            if not tail:
+                raise ValueError("用法：“/mcget 目标” 查询服务器地址")
+            return format_server_address(
+                await self.resolve_monitor_target(scope, tail, is_admin)
+            )
+
+        self.require_monitor_write(access.raw_scope_id)
+        if command == "mccleanup" and not tail:
+            removed = await self.cleanup_monitor_servers(scope)
+            return (
+                format_cleanup_message(removed)
+                if removed
+                else "没有需要清理的陈旧外置服务器。"
+            )
+        action, fields = None, {}
+        parts = tail.split()
+        if command == "mcadd" and len(parts) >= 2:
+            action, fields = (
+                "add_external",
+                {"name": " ".join(parts[:-1]), "host": parts[-1]},
+            )
+        elif command == "mcbind" and 1 <= len(parts) <= 3:
+            if parts[0] == "upgrade" and len(parts) == 3:
+                action, fields = (
+                    "upgrade_to_managed",
+                    {"identifier": parts[1], "instance_id": parts[2]},
+                )
+            elif parts[0] != "upgrade":
+                action, fields = (
+                    "bind_managed",
+                    dict(zip(("instance_id", "name", "host"), parts)),
+                )
+        elif command == "mcunbind" and 1 <= len(parts) <= 2:
+            action, fields = "unbind_managed", dict(zip(("identifier", "host"), parts))
+        elif command == "mcup" and len(parts) >= 2:
+            action = "update"
+            value = " ".join(parts[1:])
+            try:
+                address = parse_server_address(value)
+            except ServerAddressError:
+                if any(char in value for char in ".:/[]"):
+                    raise
+                field = "name"
+            else:
+                field = (
+                    "host"
+                    if address.ip or any(char in value for char in ".:")
+                    else "name"
+                )
+            fields = {"identifier": parts[0], field: value}
+        elif command in ("mcdel", "mcpurge") and tail:
+            action = "delete" if command == "mcdel" else "purge"
+            fields = {"identifier": tail}
+        if action is None:
+            usage = {
+                "mcadd": "名称 地址",
+                "mcbind": "B实例ID [显示名] [公开地址] | upgrade 目标 B实例ID",
+                "mcunbind": "目标 [外置地址]",
+                "mcup": "目标 新名称|新地址",
+                "mcdel": "目标",
+                "mcpurge": "目标",
+                "mccleanup": "",
+            }
+            raise ValueError(f"用法：“/{command} {usage[command]}”")
+        row = await self.change_monitor_server(scope, action, fields)
+        target = ServerTarget.from_record(scope, row)
+        verb = {
+            "add_external": "已添加",
+            "bind_managed": "已绑定",
+            "upgrade_to_managed": "已升级",
+            "unbind_managed": "已解绑",
+            "update": "已更新",
+            "delete": "已归档",
+            "purge": "已彻底删除",
+        }[action]
+        label = (
+            format_binding(target)
+            if target.source_kind == "managed"
+            else format_server_address(target)
+        )
+        return f"{verb} {label}"
+
+    async def monitor_charts(self, scope, tail):
+        parts = tail.split()
+        if len(parts) > 2:
+            raise ValueError("用法：“/mcdata [目标] [时间]”，例如 “/mcdata 1 12h”")
+        servers = await self.trend_db.get_all_servers(scope, include_deleted=True)
+        query = parse_mcdata_arguments(*(parts + [None] * (2 - len(parts))), servers)
+        active = {
+            key: row for key, row in servers.items() if row["deleted_time"] is None
+        }
+        if query.identifier is not None:
+            key = query.identifier
+            row = match_server(servers, key, include_deleted_id=True)
+            if row is None:
+                raise ValueError("未找到服务器，归档服务器请使用 “/mcids” 中的数字 ID")
+            selected = [row]
+        else:
+            selected = list(active.values())
+        batch = await self.trend_service.render_servers(
+            scope,
+            selected,
+            duration_seconds=query.duration.seconds,
+            duration_label=query.duration.label,
+            now=int(time.time()),
+        )
+        warnings = []
+        if batch.limit_reached:
+            warnings.append("一次最多显示 10 张趋势图，其他服务器可按 ID 查询。")
+        if batch.failed_server_ids:
+            warnings.append(
+                f"这些服务器绘图失败：{'、'.join(map(str, batch.failed_server_ids))}"
+            )
+        if not batch.charts and not warnings:
+            warnings.append("该时间范围内没有在线趋势数据。")
+        return batch.charts, "\n".join(warnings)
+
     def _group_allowed(self, event: AstrMessageEvent, group: str, trace: dict) -> bool:
         allowed = allowed_group_ids(self.config.get("group_ids"))
         if allowed and group not in allowed:
@@ -1115,7 +1448,12 @@ class MCAI(Star):
                 (part for part in message.chain if isinstance(part, Nodes)), None
             )
             if merged is not None:
-                reply_text = "".join(node.content[0].text for node in merged.nodes)
+                reply_text = "".join(
+                    part.text
+                    for node in merged.nodes
+                    for part in node.content
+                    if isinstance(part, Plain)
+                )
                 # AstrBot 开启分段回复时会把 @ 移到链首，发出前恢复合集在前。
                 message = message.derive(
                     sorted(message.chain, key=lambda part: isinstance(part, At))
@@ -1126,9 +1464,11 @@ class MCAI(Star):
                 trace_event(
                     self.store,
                     "command_reply_failed",
-                    **trace,
-                    reply=reply_text,
-                    error=f"{type(exc).__name__}: {exc}",
+                    **{
+                        **trace,
+                        "reply": reply_text,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    },
                 )
                 raise
             trace_event(
@@ -1170,16 +1510,7 @@ class MCAI(Star):
             return event.plain_result(combined)
 
         try:
-            if command not in {
-                "aisay",
-                "aistatus",
-                "aihelp",
-                "ailist",
-                "aiplan",
-                "aiserver",
-                "aiask",
-                "aischedule",
-            }:
+            if command not in MEMBER_COMMANDS:
                 if not is_admin:
                     status = "rejected"
                     yield reply(
@@ -1189,24 +1520,67 @@ class MCAI(Star):
             if command == "aihelp":
                 yield reply(HELP_TEXT)
                 return
-            if command == "aischedule":
+            if command in MC_COMMANDS:
+                access = self.monitor_service.group_sharing.resolve(
+                    raw_scope_id=event.unified_msg_origin,
+                    group_id=group,
+                    platform_id=event.get_platform_id(),
+                )
+            if command == "mcschedule":
+                if tail.strip() != "list":
+                    self.require_monitor_write(access.raw_scope_id)
                 text = await self.manage_schedules(tail, is_admin, sender)
                 for part in (text,) if onebot else message_parts(text):
                     yield reply(part)
                 return
-            if command == "aiserver":
-                text = await server_status(
-                    self.tasks.client,
-                    self.store,
-                    "server-" + trace["event_id"],
-                    tail.strip(),
-                    is_admin,
+            if command == "mcdata":
+                charts, warning = await self.monitor_charts(access.data_scope_id, tail)
+                groups = [
+                    [
+                        Plain(
+                            format_trend_range(chart.server_label, chart.range_label)
+                        ),
+                        Image.fromBase64(chart.image_base64),
+                    ]
+                    for chart in charts
+                ]
+                if onebot and len(groups) > 1:
+                    yield event.chain_result(
+                        [
+                            Nodes(
+                                nodes=[
+                                    Node(
+                                        uin=event.get_self_id(),
+                                        name="在线趋势",
+                                        content=parts,
+                                    )
+                                    for parts in groups
+                                ]
+                            )
+                        ]
+                    )
+                else:
+                    for parts in groups:
+                        yield event.chain_result(parts)
+                if warning:
+                    yield reply(warning)
+                return
+            if command in MC_COMMANDS - {"mcswitch", "mccmd"}:
+                text = await self.monitor_text(
+                    command, tail, access, is_admin, trace["event_id"]
                 )
                 for part in (text,) if onebot else message_parts(text):
                     yield reply(part)
                 return
-            if command == "aicmd":
-                name, console_command = parse_aicmd(raw_text)
+            if command == "mccmd":
+                self.require_monitor_write(access.raw_scope_id)
+                identifier, console_command = parse_mccmd(raw_text)
+                target = await self.resolve_monitor_target(
+                    access.data_scope_id, identifier, is_admin, allow_direct=True
+                )
+                if target.source_kind == "external":
+                    raise ValueError("外置服务器不支持控制台命令")
+                name = target.managed_instance
                 result = await self.tasks.run_console_command(
                     name, console_command, f"qq:{sender}"
                 )
@@ -1225,7 +1599,7 @@ class MCAI(Star):
                 for part in (text,) if onebot else message_parts(text):
                     yield reply(part)
                 return
-            if command == "aiswitch":
+            if command == "mcswitch":
                 parts = tail.split()
                 if (
                     len(parts) not in (2, 3)
@@ -1236,10 +1610,17 @@ class MCAI(Star):
                     )
                 ):
                     raise ValueError(
-                        "用法：“/aiswitch 实例ID start|stop|restart|forcestop|forcerestart [confirm]” 。"
-                        "请用 “/aiserver” 查询实例 ID。"
+                        "用法：“/mcswitch 实例ID start|stop|restart|forcestop|forcerestart [confirm]” 。"
+                        "请用 “/mc” 查询实例 ID。"
                     )
-                name, action = parts[:2]
+                self.require_monitor_write(access.raw_scope_id)
+                identifier, action = parts[:2]
+                selected = await self.resolve_monitor_target(
+                    access.data_scope_id, identifier, is_admin, allow_direct=True
+                )
+                if selected.source_kind == "external":
+                    raise ValueError("外置服务器不支持启停操作")
+                name = selected.managed_instance
                 try:
                     result, control = await self.tasks.control_instance(
                         name,
@@ -1261,15 +1642,18 @@ class MCAI(Star):
                         "Java" if result["target"] == "java" else "start.bat 启动链"
                     )
                     previous = result.get("previous")
+                    label = format_target(selected)
+                    if selected.server_id is not None:
+                        label += f"（B 实例 {name}）"
                     description = (
-                        f"当前有正在执行的停止/重启操作（{previous}），确认后将先取消停服等待，再{SERVER_ACTIONS[action]}"
+                        f"{label} 有正在执行的停止/重启操作（{previous}），确认后将先取消停服等待，再{SERVER_ACTIONS[action]}"
                         if previous
-                        else f"{name} 将{SERVER_ACTIONS[action]}"
+                        else f"{label} 将{SERVER_ACTIONS[action]}"
                     )
                     yield reply(
                         f"{description}：{target} PID {result['pid']}。"
                         "强制结束可能丢失未保存的数据。"
-                        f"确认后请在 120 秒内发送 “/aiswitch {name} {action} confirm” 。"
+                        f"确认后请在 120 秒内发送 “/mcswitch b:{name} {action} confirm” 。"
                     )
                     return
                 try:
@@ -1705,9 +2089,19 @@ class MCAI(Star):
                     )
                     + usage_line
                 )
-        except ValueError as exc:
+        except (
+            ValueError,
+            RemoteError,
+            aiohttp.ClientError,
+            TimeoutError,
+            sqlite3.IntegrityError,
+        ) as exc:
             status = "rejected"
-            text = str(exc)
+            text = (
+                "服务器名称、地址或托管实例 ID 已在本群使用"
+                if isinstance(exc, sqlite3.IntegrityError)
+                else str(exc) or "请求超时，请稍后重试。"
+            )
             for part in (
                 message_parts(text) if command == "aiapply" and not onebot else (text,)
             ):
@@ -1757,7 +2151,11 @@ class MCAI(Star):
 
     async def terminate(self):
         self.incident_worker.cancel()
-        await asyncio.gather(self.incident_worker, return_exceptions=True)
+        self.monitor_worker.cancel()
+        await asyncio.gather(
+            self.incident_worker, self.monitor_worker, return_exceptions=True
+        )
+        await self.trend_db.close()
         await self.settings.close()
         questions = tuple(self.ask_workers.values())
         acks = tuple(self.ack_workers)

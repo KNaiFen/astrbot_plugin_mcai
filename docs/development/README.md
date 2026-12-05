@@ -51,6 +51,7 @@ py -3.12 -m venv .venv
 | 工具定义、参数、帮助和结果证据 | `tool_schemas.py`、`tool_arguments.py`、`tool_help.py`、`tool_results.py`、`evidence.py`、`playbooks.py` |
 | 独立审核、计划与规则模板管理 | `review.py`、`review_parser.ps1`、`plans.py`、`runtime_rules.py` |
 | A 任务、发件箱、SQLite 与经验文档 | `tasks.py`、`storage.py`、`knowledge.py` |
+| A 双源服务器监控、分钟采样、趋势库与中文趋势图 | `mcai/monitor/` |
 | 模型能力、用量、上游价格与 API 追踪 | `capabilities.py`、`model_usage.py`、`model_prices.py`、`tracing.py` |
 | 两端 Dashboard 接口、设置面板与热重载 | `settings.py`、`host_web.py`、`configuration.py`、`views/settings/` |
 | 搜索、网页、MOD 下载与 B 暂存 | `search.py`、`web.py`、`public_http.py`、`downloads.py`、`download_store.py` |

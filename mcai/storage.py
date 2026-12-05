@@ -114,6 +114,30 @@ class Store:
                 params.append(value)
         return [json.loads(row[0]) for row in self.db.execute(sql, params)]
 
+    def expire_outbox(self, now, *, active_ids=()):
+        active_ids = tuple(active_ids)
+        sql = """UPDATE records SET body=json_set(body, '$.sent', json('true'), '$.expired', json('true'))
+            WHERE kind='outbox' AND json_extract(body, '$.sent')=0
+            AND json_extract(body, '$.expires_at')<=?"""
+        if active_ids:
+            sql += " AND id NOT IN (" + ",".join("?" for _ in active_ids) + ")"
+        with self.db:
+            expired = self.db.execute(
+                sql + " RETURNING id", (now, *active_ids)
+            ).fetchall()
+        for (key,) in expired:
+            self.log("outbox_expired", outbox=key)
+
+    def prune_player_notices(self, now, *, retention_days=7):
+        with self.db:
+            self.db.execute(
+                """DELETE FROM records WHERE kind='outbox'
+                AND json_extract(body, '$.sent')=1
+                AND json_extract(body, '$.category')='player_notice'
+                AND COALESCE(json_extract(body, '$.created_at'), 0)<?""",
+                (now - retention_days * 86400,),
+            )
+
     def pending_outbox(self, limit=100, *, now=None, include_failed=False):
         return [
             json.loads(row[0])
@@ -127,7 +151,8 @@ class Store:
                     WHERE kind='outbox' AND json_extract(body, '$.sent')=0
                     AND COALESCE(json_extract(body, '$.failed'),0)=0
                     AND COALESCE(json_extract(body, '$.single_fault'),0)=0
-                    GROUP BY json_extract(body, '$.origin')))
+                    GROUP BY json_extract(body, '$.origin'),
+                        COALESCE(json_extract(body, '$.category')='player_notice', 0)))
                 ORDER BY rowid LIMIT ?""",
                 (include_failed, now, now, now, limit),
             )
@@ -139,6 +164,7 @@ class Store:
             WHERE kind='outbox' AND json_extract(body, '$.sent')=0
             AND COALESCE(json_extract(body, '$.failed'),0)=0
             AND COALESCE(json_extract(body, '$.single_fault'),0)=0
+            AND COALESCE(json_extract(body, '$.category'), '')!='player_notice'
             AND json_extract(body, '$.origin')=?
             AND rowid > (SELECT rowid FROM records WHERE kind='outbox' AND id=?)
             ORDER BY rowid LIMIT 1""",

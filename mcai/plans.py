@@ -249,7 +249,7 @@ def validate_group_console_command(command, *, stop_command="stop", instance="�
     if verb in {"stop", "restart", "end", "shutdown"} or (
         custom and [verb, *arguments] == [custom[0].rsplit(":", 1)[-1], *custom[1:]]
     ):
-        raise ValueError(f"停服或重启请使用 “/aiswitch {instance} stop|restart” 。")
+        raise ValueError(f"停服或重启请使用 “/mcswitch b:{instance} stop|restart” 。")
     return normalized
 
 

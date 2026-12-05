@@ -239,14 +239,50 @@ def force_control_step(row, retry):
     }
 
 
+AI_COMMAND_SUFFIXES = (
+    "new",
+    "run",
+    "say",
+    "saymode",
+    "apply",
+    "stop",
+    "done",
+    "status",
+    "help",
+    "resume",
+    "list",
+    "plan",
+    "pause",
+    "ask",
+)
+AI_COMMANDS = frozenset(f"ai{suffix}" for suffix in AI_COMMAND_SUFFIXES)
+LEGACY_AI_COMMANDS = {f"mc{command}": command for command in AI_COMMANDS}
+MC_COMMANDS = frozenset(
+    {
+        "mc",
+        "mclist",
+        "mcdata",
+        "mcget",
+        "mcids",
+        "mcswitch",
+        "mccmd",
+        "mcschedule",
+        "mcadd",
+        "mcbind",
+        "mcunbind",
+        "mcup",
+        "mcdel",
+        "mcpurge",
+        "mccleanup",
+    }
+)
 COMMAND_RE_BODY = (
-    r"/(?:mc)?ai(?:new|run|cmd|saymode|say|apply|stop|done|status|help|"
-    r"resume|list|plan|pause|server|switch|ask|schedule)\b"
+    rf"/(?:{'|'.join(sorted(AI_COMMANDS | LEGACY_AI_COMMANDS.keys() | MC_COMMANDS))})\b"
 )
 
 
 def space_commands(text):
-    """Ensure Chinese-quoted /ai and /mcai commands are separated by spaces from adjacent text."""
+    """Ensure Chinese-quoted plugin commands are separated by spaces from adjacent text."""
     pattern = rf"“(?:{COMMAND_RE_BODY}|/(?:mc)?ai\b)[^”\n]*”"
     text = re.sub(rf"(?<=[^\s\n：“（，。；、])({pattern})", r" \1", text)
     text = re.sub(rf"({pattern})(?=[^\s\n”），。；、：])", r"\1 ", text)
@@ -1065,9 +1101,14 @@ class Tasks:
             while True:
                 self.outbox_wakeup.clear()
                 try:
-                    for item in self.store.pending_outbox(now=time.time()):
+                    now = time.time()
+                    self.store.expire_outbox(now, active_ids=self.outbox_sending)
+                    for item in self.store.pending_outbox(now=now):
                         lane = (
                             item["origin"],
+                            "player_notice"
+                            if item.get("category") == "player_notice"
+                            else None,
                             item["id"] if item.get("single_fault") else None,
                         )
                         if lane in self.outbox_sends:
@@ -1105,14 +1146,14 @@ class Tasks:
             if delivered is not False:
                 should_wake = True
             elif (
-                lane[1] is None
+                lane[1:] == (None, None)
                 and item["attempts"] > MESSAGE_PROBE_FAILURES
                 and item["failures"] > MESSAGE_PROBE_FAILURES
                 and (probe := self.store.outbox_probe(item))
             ):
                 self.outbox_sending.add(probe["id"])
                 try:
-                    if await self.deliver_item(probe):
+                    if await self.deliver_item(probe) is True:
                         item["single_fault"] = True
                         self.store.save("outbox", item["id"], item)
                         should_wake = True
@@ -1147,6 +1188,12 @@ class Tasks:
                         reason="任务不存在",
                     )
                 return
+        expires_at = item.get("expires_at")
+        if expires_at is not None and expires_at <= time.time():
+            item.update(sent=True, expired=True)
+            self.store.save("outbox", item["id"], item)
+            self.store.log("outbox_expired", outbox=item["id"])
+            return "expired"
         attempts = item.get("attempts", 0)
         previous_error = item.get("error")
         first_failure = item.get("first_failure_at", item.get("error_at"))
@@ -1575,7 +1622,7 @@ class Tasks:
                 )
                 row = next((row for row in rows if row["instance"] == name), None)
                 if row is None:
-                    raise ValueError("实例不存在，请用 “/aiserver” 查看实例 ID。")
+                    raise ValueError("实例不存在，请用 “/mc” 查看实例 ID。")
                 require_control_window(row, "")
                 if not row.get("console_available"):
                     raise ValueError("服务端未运行或控制台不可用，未发送命令。")
@@ -1660,7 +1707,7 @@ class Tasks:
         woken = await self.wait_stopping_jobs(name, directory)
         async with self.create_lock:
             retry = (
-                f" 请重新发送 “/aiswitch {name} {action}” 获取确认单。"
+                f" 请重新发送 “/mcswitch b:{name} {action}” 获取确认单。"
                 if confirm
                 else ""
             )
@@ -1687,7 +1734,7 @@ class Tasks:
                 raise ValueError("实例目录已变化，请刷新后重试")
             if row is None:
                 raise ValueError(
-                    f"实例不存在；用 “/aiserver” 查看实例 ID，再发送 “/aiswitch 实例ID {action}” 。"
+                    f"实例不存在；用 “/mc” 查看实例 ID，再发送 “/mcswitch 实例ID {action}” 。"
                     + retry
                 )
             directory = row["canonical_directory"]
@@ -1925,7 +1972,7 @@ class Tasks:
                 )
                 self.queue_control_result(
                     control,
-                    "未能在时限内核对结果，请在设置页按原编号核对，或用 “/aiserver” 查看当前状态。",
+                    "未能在时限内核对结果，请在设置页按原编号核对，或用 “/mc” 查看当前状态。",
                 )
                 return
             await asyncio.sleep(1)
@@ -1958,7 +2005,9 @@ class Tasks:
                 elif result["result"].get("cancelled"):
                     text = "操作已取消。"
                 elif control["action"] in ("start", "restart", "forcerestart"):
-                    text = "已拉起启动器（尚未确认 MC 开服就绪，请用 “/aiserver” 或日志核对）。"
+                    text = (
+                        "已拉起启动器（尚未确认 MC 开服就绪，请用 “/mc” 或日志核对）。"
+                    )
                 else:
                     text = "执行成功。"
                 self.queue_control_result(control, text)

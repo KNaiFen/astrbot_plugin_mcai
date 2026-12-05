@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import sqlite3
 import time
 import uuid
 from contextlib import AsyncExitStack
@@ -54,7 +55,7 @@ from .cleanup import (
     public_items,
     settled,
 )
-from .client import HostClient, RemoteError
+from .client import HostClient, RemoteError, UnconfiguredHostClient, is_host_configured
 from .configuration import (
     host_offline_route,
     incident_routes,
@@ -65,6 +66,8 @@ from .downloads import MODRINTH
 from .environment import executable_status
 from .model_prices import sync_upstream_prices
 from .model_usage import parse_prices, task_usage, usage_report
+from .monitor.config_store import MONITOR_FIELDS
+from .monitor.routing import parse_scope_group_route
 from .monthly_logs import A_LOGS, archive_list
 from .paths import web_identity, workspace_root
 from .plans import plan_identity, plan_text
@@ -192,6 +195,9 @@ class Settings:
         )
         for route, handler, methods in (
             ("settings", self.settings, ["GET", "POST"]),
+            ("monitor/overview", self.monitor_overview, ["GET"]),
+            ("monitor/settings", self.monitor_settings, ["POST"]),
+            ("monitor/servers", self.monitor_servers, ["POST"]),
             ("connection/test", self.connection_test, ["POST"]),
             ("host", self.host, ["GET", "POST"]),
             ("host/curseforge/test", self.curseforge, ["POST"]),
@@ -319,7 +325,23 @@ class Settings:
             raise ValueError(
                 "A 端仍有任务、归档、后台工作、问答、清理或能力测试，请等待后压缩"
             )
-        return compact_database(self.plugin.store, sender)
+        state = compact_database(self.plugin.store, sender)
+        trends = None
+        if self.plugin.trend_db.path.is_file():
+            try:
+                trends = await self.plugin.trend_db.compact()
+            except (sqlite3.Error, RuntimeError, OSError) as exc:
+                raise ValueError(f"状态库已压缩，趋势库压缩失败：{exc}") from exc
+        return {
+            **{
+                stage: {
+                    "bytes": state[stage]["bytes"]
+                    + (trends[stage]["bytes"] if trends else 0)
+                }
+                for stage in ("before", "after")
+            },
+            "databases": {"state": state, "trends": trends},
+        }
 
     async def logs(self):
         store = self.plugin.store
@@ -594,9 +616,14 @@ class Settings:
         store.log("retention_cleanup_completed", day=day, days=days, **result)
 
     async def retention_loop(self):
+        next_prune = 0
         while True:
             await asyncio.sleep(60)
             try:
+                now = time.time()
+                if now >= next_prune:
+                    self.plugin.store.prune_player_notices(now)
+                    next_prune = now + 86400
                 await self.retain_tasks()
             except (OSError, RemoteError, ValueError) as exc:
                 self.plugin.store.log("retention_cleanup_failed", error=str(exc))
@@ -604,6 +631,9 @@ class Settings:
     async def diagnostics(self):
         if request.method == "GET":
             store = self.plugin.store
+            store.expire_outbox(
+                time.time(), active_ids=self.plugin.tasks.outbox_sending
+            )
             tasks = store.all("task")
             questions = await asyncio.to_thread(
                 _diagnostic_questions, store.directory, store.all("ask")
@@ -620,7 +650,11 @@ class Settings:
                     "items": [
                         {
                             "id": item["id"],
-                            "task_name": task_names.get(item.get("task"), "故障通知"),
+                            "task_name": (
+                                "玩家进出通知"
+                                if item.get("category") == "player_notice"
+                                else task_names.get(item.get("task"), "故障通知")
+                            ),
                             "origin": item["origin"],
                             "first_line": item["text"].partition("\n")[0],
                             "attempts": item.get(
@@ -711,11 +745,15 @@ class Settings:
         if action == "discard" and body.get("confirm") is not True:
             raise ValueError("请先确认丢弃该消息")
         store = self.plugin.store
+        active = self.plugin.tasks.outbox_sending
+        store.expire_outbox(time.time(), active_ids=active)
         item = store.get("outbox", key)
+        if key in active:
+            raise ValueError("消息正在发送，请稍后重试操作")
+        if item and item.get("expired") and action == "retry":
+            raise ValueError("消息已过期，不能重试")
         if not item or item["sent"]:
             raise ValueError("消息已结算或不存在，请刷新发件箱")
-        if key in self.plugin.tasks.outbox_sending:
-            raise ValueError("消息正在发送，请稍后重试操作")
         if action == "retry":
             item.pop("failed", None)
             item.pop("retry_at", None)
@@ -1248,12 +1286,124 @@ class Settings:
             return error_response("诊断文件不存在")
         return file_response(path, filename=filename, content_type="application/zip")
 
+    def notification_platforms(self):
+        return [
+            {
+                "id": platform.config["id"],
+                "name": meta.adapter_display_name or meta.name,
+                "type": meta.name,
+            }
+            for platform in self.plugin.context.platform_manager.platform_insts
+            for meta in [platform.meta()]
+            if platform.config.get("id")
+            and meta.support_proactive_message
+            and meta.name != "webchat"
+        ]
+
+    async def monitor_overview(self):
+        plugin = self.plugin
+        scopes = {}
+        for row in await plugin.trend_db.get_all_server_targets(include_deleted=True):
+            scopes.setdefault(row["scope_id"], []).append(row)
+        instances, error = [], None
+        try:
+            async with asyncio.timeout(3):
+                rows = await plugin.monitor_instances()
+            instances = [
+                {"instance": row["instance"], "is_test": bool(row.get("is_test"))}
+                for row in rows
+            ]
+        except (
+            aiohttp.ClientError,
+            RemoteError,
+            TimeoutError,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+        ) as exc:
+            error = str(exc) or "读取 B 端实例清单超时"
+        return {
+            "scopes": scopes,
+            "read_only_scopes": [
+                scope
+                for scope in scopes
+                if plugin.monitor_service.group_sharing.is_child_scope_id(scope)
+            ],
+            "config": {key: plugin.config.get(key, []) for key in MONITOR_FIELDS},
+            "platforms": self.notification_platforms(),
+            "b_instances": instances,
+            "b_error": error,
+        }
+
+    async def monitor_settings(self):
+        if not request.username:
+            raise ValueError("请先登录设置页")
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("监控配置必须是 JSON 对象")
+        try:
+            await self.plugin.monitor_config.save(body)
+        except RuntimeError as exc:
+            raise ValueError(str(exc)) from exc
+        return {"saved": True}
+
+    async def monitor_servers(self):
+        if not request.username:
+            raise ValueError("请先登录设置页")
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("服务器操作必须是 JSON 对象")
+        scope, action = body.get("scope_id"), body.get("action")
+        if not isinstance(scope, str) or not scope.strip():
+            raise ValueError("请选择群 scope")
+        scope = scope.strip()
+        db = self.plugin.trend_db
+        if parse_scope_group_route(scope) is None and not await db.get_all_servers(
+            scope, include_deleted=True
+        ):
+            raise ValueError("请填写完整群 scope：平台ID:GroupMessage:群号")
+        required = {
+            "add_external": ("name", "host"),
+            "bind_managed": ("instance_id",),
+            "upgrade_to_managed": ("identifier", "instance_id"),
+            "unbind_managed": ("identifier",),
+            "update": ("identifier",),
+            "delete": ("identifier",),
+            "purge": ("identifier",),
+        }
+        if not isinstance(action, str) or action not in required:
+            raise ValueError("不支持的服务器操作")
+        fields = {
+            key: body[key]
+            for key in ("identifier", "name", "host", "instance_id")
+            if key in body
+        }
+        if type(fields.get("identifier")) is int:
+            fields["identifier"] = str(fields["identifier"])
+        if any(not isinstance(value, str) for value in fields.values()):
+            raise ValueError("服务器参数必须是文本")
+        fields = {key: value.strip() for key, value in fields.items()}
+        if any(not fields.get(key) for key in required[action]):
+            raise ValueError("缺少服务器操作参数")
+        if action == "update" and not {"name", "host"} & fields.keys():
+            raise ValueError("请输入新名称或新地址")
+        try:
+            row = await self.plugin.change_monitor_server(scope, action, fields)
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("服务器名称、地址或托管实例 ID 已在本群使用") from exc
+        except aiohttp.ClientError as exc:
+            raise ValueError(f"无法连接 B：{exc}") from exc
+        return {"server": row}
+
     async def settings(self):
         plugin = self.plugin
         if request.method == "POST":
             body = await request.json()
             if not isinstance(body, dict):
                 raise ValueError("配置请求必须是 JSON 对象")
+            if MONITOR_FIELDS & body.keys():
+                raise ValueError("监控配置请在「服务器监控」单独保存")
             schema = json.loads(
                 (Path(__file__).parents[1] / "_conf_schema.json").read_text(
                     encoding="utf-8"
@@ -1506,30 +1656,33 @@ class Settings:
                 if shell:
                     shell = str((plugin.store.directory / shell).resolve())
                 shell = await asyncio.to_thread(powershell_path, shell)
-                if not await plugin.config.save_config_async(fields):
-                    raise ValueError("配置已被更新的保存请求替代，请重新读取设置")
-                if "model_price_meta" in body:
-                    plugin.store.save(
-                        "model_price_meta", "bindings", body["model_price_meta"]
+                async with plugin.config_write_lock:
+                    if not await plugin.config.save_config_async(fields):
+                        raise ValueError("配置已被更新的保存请求替代，请重新读取设置")
+                    if "model_price_meta" in body:
+                        plugin.store.save(
+                            "model_price_meta", "bindings", body["model_price_meta"]
+                        )
+                    plugin.tasks.workspace.root = workspace
+                    plugin.tasks.workspace.powershell_path = shell
+                    if "curseforge_api_key" in fields:
+                        plugin.tasks.downloads.config["curseforge_api_key"] = fields[
+                            "curseforge_api_key"
+                        ]
+                    # Background requests can still hold this client across the swap.
+                    plugin.tasks.retired_clients.append(plugin.tasks.client)
+                    plugin.tasks.client, plugin.tasks.agent = client, agent
+                    plugin.tasks.task_token_limit = config.get("task_token_limit", 0)
+                    plugin.tasks.max_wakeup_minutes = config.get(
+                        "task_max_wakeup_minutes", 1440
                     )
-                plugin.tasks.workspace.root = workspace
-                plugin.tasks.workspace.powershell_path = shell
-                if "curseforge_api_key" in fields:
-                    plugin.tasks.downloads.config["curseforge_api_key"] = fields[
-                        "curseforge_api_key"
-                    ]
-                # Background requests can still hold this client across the swap.
-                plugin.tasks.retired_clients.append(plugin.tasks.client)
-                plugin.tasks.client, plugin.tasks.agent = client, agent
-                plugin.tasks.task_token_limit = config.get("task_token_limit", 0)
-                plugin.tasks.max_wakeup_minutes = config.get(
-                    "task_max_wakeup_minutes", 1440
-                )
-                plugin.tasks.max_auto_wakeups = config.get("task_max_auto_wakeups", 6)
-                plugin.tasks.model_failure_pause_minutes = config.get(
-                    "model_failure_pause_minutes", 0
-                )
-                return {"saved": True}
+                    plugin.tasks.max_auto_wakeups = config.get(
+                        "task_max_auto_wakeups", 6
+                    )
+                    plugin.tasks.model_failure_pause_minutes = config.get(
+                        "model_failure_pause_minutes", 0
+                    )
+                    return {"saved": True}
         providers = plugin.context.get_all_providers()
         return {
             "config": {
@@ -1566,18 +1719,7 @@ class Settings:
             },
             "host_token_configured": bool(plugin.config.get("host_token")),
             "curseforge_configured": bool(plugin.config.get("curseforge_api_key")),
-            "platforms": [
-                {
-                    "id": platform.config["id"],
-                    "name": meta.adapter_display_name or meta.name,
-                    "type": meta.name,
-                }
-                for platform in plugin.context.platform_manager.platform_insts
-                for meta in [platform.meta()]
-                if platform.config.get("id")
-                and meta.support_proactive_message
-                and meta.name != "webchat"
-            ],
+            "platforms": self.notification_platforms(),
             "providers": [
                 {
                     "id": provider.provider_config["id"],
@@ -1600,23 +1742,30 @@ class Settings:
             if key in body and not isinstance(body[key], str):
                 raise ValueError(f"{key} 类型不正确")
         token = body.get("host_token", "")
-        url = body.get("host_url", config["host_url"])
+        url = body.get("host_url", config.get("host_url", "")).strip()
+        if not is_host_configured({"host_url": url}):
+            return UnconfiguredHostClient()
         fingerprint = body.get("host_fingerprint", config.get("host_fingerprint", ""))
         fingerprints = [
             "".join(value.replace(":", "").split()).lower()
             for value in (fingerprint, config.get("host_fingerprint", ""))
         ]
         if not token.strip() and (
-            url.rstrip("/") != config["host_url"].rstrip("/")
+            url.rstrip("/") != config.get("host_url", "").strip().rstrip("/")
             or fingerprints[0] != fingerprints[1]
         ):
             raise ValueError("变更 B 地址或证书指纹时，必须重新填写非空 host_token")
-        return HostClient(
-            url, token if token.strip() else config["host_token"], fingerprint
-        )
+        token = token if token.strip() else config.get("host_token", "")
+        return HostClient(url, token, fingerprint)
 
     async def connection_test(self):
         client = self.connection_client(await request.json())
+        if (
+            not client.configured
+            or not client.token.strip()
+            or not urlsplit(client.url).hostname
+        ):
+            raise ValueError("连接测试需要完整的 host_url 与非空 host_token")
         try:
             async with asyncio.timeout(15):
                 instances = await client.request("GET", "/instances")
@@ -1821,27 +1970,28 @@ class Settings:
                     changes = detected_settings(result)
                     block = SLOT_CAPABILITY_FIELDS.get(target)
                     if changes:
-                        updated = (
-                            {
-                                **SLOT_CAPABILITY_DEFAULTS,
-                                **config.get(block, {}),
-                                **changes,
-                            }
-                            if block
-                            else changes
-                        )
-                        if not await config.save_config_async(
-                            {block: updated} if block else changes
-                        ):
-                            raise ValueError(
-                                "能力配置已被更新的保存请求替代，请重新测试"
+                        async with self.plugin.config_write_lock:
+                            updated = (
+                                {
+                                    **SLOT_CAPABILITY_DEFAULTS,
+                                    **config.get(block, {}),
+                                    **changes,
+                                }
+                                if block
+                                else changes
                             )
-                        agent = self.plugin.tasks.agent
-                        if block:
-                            setattr(agent, block, updated)
-                        else:
-                            for key, value in changes.items():
-                                setattr(agent, key, value)
+                            if not await config.save_config_async(
+                                {block: updated} if block else changes
+                            ):
+                                raise ValueError(
+                                    "能力配置已被更新的保存请求替代，请重新测试"
+                                )
+                            agent = self.plugin.tasks.agent
+                            if block:
+                                setattr(agent, block, updated)
+                            else:
+                                for key, value in changes.items():
+                                    setattr(agent, key, value)
                     result["applied"] = changes
                 progress(result)
             except asyncio.CancelledError:

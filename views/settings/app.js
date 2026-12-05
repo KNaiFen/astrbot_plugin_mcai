@@ -1,6 +1,7 @@
 import { createManagement, pendingConfiguration, usageColumns, usageTableCells } from './management.js';
 import { styleSettings, button, node, setupEditors } from './controls.js';
 import { setupDiagnostics } from './diagnostics.js';
+import { setupMonitor } from './monitor.js';
 
 const bridge = window.AstrBotPluginView;
 function applyTheme(context = {}) {
@@ -561,7 +562,7 @@ async function loadDiagnostics() {
   diagnostics.refresh(data);
 }
 const storageLabels = {
-  traces: '任务留痕', audit: 'audit.jsonl', state: 'state.sqlite3（含 WAL）', knowledge: '经验',
+  traces: '任务留痕', audit: 'audit.jsonl', state: 'state.sqlite3（含 WAL）', trends: '在线趋势库', knowledge: '经验',
   workspaces: '工作区', downloads: '下载', exports: '导出', backups: '备份', jobs: '后台结果',
   incidents: 'incidents.sqlite3（含 WAL）', execution_log: 'execution.log', test_servers: '试服目录',
 };
@@ -614,6 +615,7 @@ async function loadStorage(side, endpoint) {
     if (side === 'b') stamp.textContent += `；B 数据盘剩余 ${diskSize(data.disk_free_bytes)}`;
     else stamp.textContent += `；当前审计日志已统计 ${data.categories.audit.lines} 行，任务留痕 ${data.categories.traces.tasks} 个任务`;
     stamp.textContent += `；状态数据库可回收 ${diskSize(data.categories.state.reclaimable_bytes)}`;
+    if (side === 'a') stamp.textContent += `；在线趋势库可回收 ${diskSize(data.categories.trends.reclaimable_bytes)}`;
     report.replaceChildren(stamp, storageTable('文件占用', ['类别', '大小', '文件数', '范围'], Object.entries(data.categories).map(
       ([key, item]) => [storageLabels[key], diskSize(item.bytes), item.files, item.complete ? '完整' : '部分'],
     )));
@@ -881,6 +883,7 @@ const hostApi = (view, params = {}) => api('GET', 'management/host', { view, ...
 const management = createManagement({ api, hostApi, bridge, action, show, loadHost, ensureHost: () => hostLoaded ? Promise.resolve() : loadHost(), diskSize, storageTable });
 styleSettings(document);
 const diagnostics = setupDiagnostics(storageStates);
+setupMonitor({ api, action, show });
 management.open(location.hash || '#servers');
 window.addEventListener('hashchange', () => management.open(location.hash || '#servers'));
 const initial = await Promise.allSettled([loadA(), readTest(), loadRules(), loadDiagnostics(), loadModelUsage()]);

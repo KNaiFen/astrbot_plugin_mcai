@@ -41,6 +41,7 @@ QQ 群
   ↕ 群命令、关键交流、可选 执行进度汇报
 A：AstrBot 插件
   原生 Agent runner／独立审核／任务状态／MOD联网／A任务工作区／经验文档
+  mcai/monitor：外置服 SLP／托管服人数采样／趋势 SQLite 与制图／群共享
   │ 主动发起 HTTPS，令牌 + 证书指纹
   ▼
 B：MC 控制程序
@@ -48,10 +49,12 @@ B：MC 控制程序
   ├─ 本机WebSocket → 独立托管窗口1 → ConPTY/PWSH/BAT → 服务端1
   ├─ 本机WebSocket → 独立托管窗口2 → ConPTY/PWSH/BAT → 服务端2
   ├─ 独立 Java 21+ → MCA Selector 辅助程序
-  └─ 可选 MCAI Probe → 控制台与本地结果文件
+  └─ 可选 MCAI Probe → 本地请求收件箱与结果文件（兼容旧控制台触发）
 ```
 
-A 无公网入口，只需出站访问 B；B 开放一个 TCP 端口。网络连接与后台进程生命周期分离，A 重载或连接中断后按原编号查询。B退出或重启后，用户独立启动的托管窗口继续运行并自动重连。
+A 无公网入口，可出站查询外置服务器状态或连接 B；B 开放一个 TCP 端口。网络连接与后台进程生命周期分离，A 重载或连接中断后按原编号查询。B退出或重启后，用户独立启动的托管窗口继续运行并自动重连。
+
+`mcai/monitor/` 及其字体和依赖只随 A 插件使用，B 安装 ZIP 和 wheel 排除该子包。未配置 B 时 A 继续采样外置服；托管服分钟采样通过 B 的只读增量接口 `GET /management/monitor_players`，只在当前 JVM 的 Probe 支持 `request_watch`（Probe 0.7.0 起）时读取，不回退到控制台触发。AI 仍使用原工具链；监控配置和玩家通知的隔离见[配置生命周期](configuration.md#配置生命周期)。
 
 用户通过 `mcai tm` 创建独立交互终端，B只持有连接引用；`attach`提供额外查看。不依赖桌面自动化。
 

@@ -400,25 +400,18 @@ class Reads:
         await asyncio.gather(*(cancel(key) for key in self.background))
 
 
-async def server_status(client, store, identity, instance, admin):
+async def server_status(
+    client, store, identity, instance, admin, *, label, public_host=""
+):
     reads = Reads(client, identity, store)
     try:
         async with asyncio.timeout(5):
             rows = await client.request("GET", "/instances", once=True)
-            if not instance:
-                return (
-                    "\n".join(
-                        f"{row['instance']}{' [测试服]' if row.get('is_test') else ''} · {(row['description'].strip().splitlines() or ['无说明'])[0][:32]} · {state_text(row)}"
-                        for row in rows
-                    )
-                    or "B 未配置服务端。"
-                )
             row = next((row for row in rows if row["instance"] == instance), None)
             if row is None:
-                raise ValueError("实例不存在；用 “/aiserver” 查看实例 ID。")
-            lines = [
-                f"{instance}{' [测试服]' if row.get('is_test') else ''}：{state_text(row)}"
-            ]
+                raise ValueError("实例不存在；用 “/mc” 查看本群服务器。")
+            test = " [测试服]" if row.get("is_test") and "[测试服]" not in label else ""
+            lines = [f"{label}{test}：{state_text(row)}"]
             metrics = await reads.call(row, "metrics", {"view": "summary"})
             if admin:
                 lines.extend(
@@ -441,6 +434,15 @@ async def server_status(client, store, identity, instance, admin):
             if "未发现" in probe["reason"]
             else f"Probe 不可用：{probe['reason']}"
         )
+        if public_host and row["running"] and not row["state_unknown"]:
+            from .monitor.slp_client import query_slp
+
+            if snapshot := await query_slp(public_host, include_players=True):
+                lines.append(f"在线玩家：{snapshot.online_count} 人（公开地址）")
+                if snapshot.players:
+                    from .monitor.formatters import format_player_names
+
+                    lines.append("玩家：" + format_player_names(list(snapshot.players)))
     elif row["state_unknown"] or not row["running"]:
         lines.append("当前无法读取 Probe 玩家及性能数据。")
     else:

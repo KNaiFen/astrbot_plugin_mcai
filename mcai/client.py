@@ -30,7 +30,13 @@ FILE_TRANSFER_TIMEOUT = aiohttp.ClientTimeout(
 )
 
 
+def is_host_configured(config):
+    return bool(str(config.get("host_url", "")).strip())
+
+
 class HostClient:
+    configured = True
+
     def __init__(self, url, token, fingerprint=""):
         self.url = url.rstrip("/")
         if urlsplit(self.url).scheme != "https":
@@ -303,3 +309,14 @@ class HostClient:
                     await asyncio.sleep(0.5)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+class UnconfiguredHostClient(HostClient):
+    configured = False
+
+    def __init__(self):
+        self.url = self.token = self.fingerprint = ""
+        self.session = None
+
+    async def request(self, *args, **kwargs):
+        raise RemoteError("尚未配置 B 主机地址，请先在「A 主机与连接」中配置并保存")

@@ -35,16 +35,16 @@
 ```text
 Agent → 现有 HTTPS operation → B background job
       → .mcai-probe/requests/<id>.json
-      → 控制台 mcai_probe request <id>
+      → inbox/<id>.<nonce>.json（旧 Probe 走控制台 mcai_probe request <id>）
       → MOD 主线程采集 → results/<id>.json
       → B 持久化结果 → mc_job_read/wait 分页／mc_artifact_read 长字段
 ```
 
-MOD不监听网络。`mcai_probe`仅接受服务端控制台来源。请求文件异步读取，再交主线程；结果、能力文件通过临时文件原子替换。
+MOD 不监听网络。支持 `request_watch` 时，B 先持久化请求，再原子投递一个不可覆盖的门铃；Probe 每 100 毫秒先检查取消，再分批读取门铃，确认受理后删除。单独写 `requests/` 不会触发执行。旧 B 可继续用 `mcai_probe request <id>`，两种入口共享请求所有权；模拟玩家仍仅接受服务端控制台。文件读写在后台，采集在主线程。
 
 Windows 的文件打开与原子替换会短暂竞争。Probe 在 IO 线程限时重试协议文件的替换；B 和 ATM10 复验脚本以允许共享删除的句柄读取，仅重试 Windows 打开冲突。外部轮询者也应使用共享句柄和短时重试。持续排他占用仍会报错，读端不会将截断、非法或过期数据当成新心跳。
 
-协议1请求含 `protocol/id/session/kind/arguments_hash/arguments`；结果回传同一身份，附 `status/items`、采集信息及错误。每次MC启动生成新session，能力文件每秒更新。模型使用具名工具，不能指定协议文件路径。
+协议 1 请求含 `protocol/id/session/kind/arguments_hash/arguments`；结果回传身份，附 `status/items`、采集信息及错误。新增 `kind` 与 `final`，旧结果可缺省。Spark 仍占用采样时可返回 `final: false`；释放或停服时写最终结果。每次 MC 启动生成新会话，能力文件每秒更新。模型使用具名工具，不能指定协议文件路径。
 
 性能告警读取能力文件可选的 `mspt_mean`，来自已有的一秒 tick 摘要；心跳只读取最近一秒采样。长窗口统计从服务端线程取得固定样本和世界状态，使用独立后台线程排序和写入结果，同时最多处理一个统计请求。B 校验 PID、JVM 启动时间、Probe 会话和心跳时效，无需发控制台命令。缺失、过期或未采到值的心跳不参与告警。
 
@@ -53,6 +53,8 @@ B沿用operation id作为后台编号和MOD请求编号。同编号／参数只�
 普通请求等15秒；采样等指定时长加15秒。有 `scan_partial` 时区块和非方块对象普查按心跳报告的 MSPT 延长等待，按 `min(90, 15 + 0.006 × MSPT)` 秒计算，普通方块普查仍等 60 秒。取消后再给有限时间接收同编号部分结果。取不到时返回 completion_unknown、最近快照和编号，并留下取消标记。新 JVM 已出现但 Probe 能力仍指向旧 PID 时，B 短暂等待新能力再发出原请求；已发出后发现会话变化即中断，不自动重新采样。A 断线不影响采集；续接查询原编号。B 重启沿用既有“后台中断、保留结果、不自动重跑”机制。分页元信息提供实际结果条数，零行也是可读结果。
 
 取消写 `cancel/<id>.json`，MOD在tick边界／分批处检查；B最多等1秒确认，记录confirmed，不无限阻塞停止或修复。主线程卡死时取消只能在恢复后生效；详细计时还受原墙钟截止时间约束。
+
+B 收到并核验原生终态或失败后，只回收当次 Web、趋势及故障监控请求的文件组。未确认时保留请求、取消标记和门铃；故障监控周期检查历史文件组，所有文件均超过 120 秒后，按原生终态或已核验的会话变化回收。持久诊断编号不参与临时回收。
 
 ## 工具与批准
 

@@ -60,7 +60,7 @@ $env:PYTHONPATH = "$PWD/runtime/astrbot-4.30.0"
 
 调整测试服权限时回归 A/B 绑定快照与热重载、测试服直通与独立审核分流、Java 停止后的控制台拦截，以及副本磁盘/内存预检。继续核对正式服的原批准、自动停服和文件备份，不能用测试服分支代替正式服断言。
 
-`verify.py --mode package` 与 `--mode release` 已自带解压链接校验、A 导入、B 离线构建安装 wheel 与 `mcai --help` 冒烟。仅当改动涉及打包结构、导入边界或安装运行时，再用解压 A 插件和独立安装的 B 执行以下代表性集成节点（多轮用例包含 Chat／Responses 两种适配器，共 4 项）：
+`verify.py --mode package` 与 `--mode release` 已自带解压链接校验、A 导入和内置字体 PNG 渲染、B 包及 wheel 监控路径排除校验、B wheel 离线安装与 `mcai --help` 冒烟。仅当改动涉及打包结构、导入边界或安装运行时，再用解压 A 插件和独立安装的 B 执行以下代表性集成节点（多轮用例包含 Chat／Responses 两种适配器，共 4 项）：
 
 ```text
 tests/test_mcai_workflow.py::test_natural_target_web_mod_review_install_verify_and_archive_real_runner
@@ -99,6 +99,8 @@ tests/test_plan_continuation.py::test_one_approval_runs_three_observed_batches_w
 
 ## 场景清单
 
+下一次重建固定验证环境时，按[依赖锁更新步骤](dependencies.md)运行 `scripts/lock_environment.py`，补录 `windows-py312.lock` 中缺少的 A 端依赖（如 `mcstatus`）及其传递依赖，并由脚本记录实际制品哈希。现有锁文件保留原验证环境记录。
+
 | 范围 | 主要覆盖内容 | 测试文件 |
 |---|---|---|
 | 自然语言识别与目标绑定 | 无实例创建、先追问再由反馈识别、未绑定拒绝实例工具、绑定冲突、取消原目标后台工作、方案失效、提交修复后固定目标、暂停重载、规范目录重复、目录变化拒绝新操作与旧编号查询 | `test_mcai_workflow.py` |
@@ -128,6 +130,9 @@ tests/test_plan_continuation.py::test_one_approval_runs_three_observed_batches_w
 | 配置生命周期与主机退出 | 实例热重载、待生效字段、拒绝活动改名、配置版本、留证容量、BAT 重启和停服监听、B 退出时已接受操作结算、断线保留窗口配置 | `test_configuration_lifecycle.py`、`test_terminal_isolation.py` |
 | 留证、主动告警与附件 | 故障控制台、旧事件导入、附件身份与 gzip 分块、容量淘汰、B 失联、通知游标、窗口／磁盘／性能告警、另卷备份和过期活跃状态清理 | `test_incidents.py`、`test_alerts.py` |
 | 定时维护与数据管理 | 计划审核、时段恢复、在线备份恢复保存、保留份数、任务清理保护、数据库压缩和按月日志清理 | `test_schedules.py`、`test_data_maintenance.py` |
+| 服务器监控 | 无 B 启动与热切换、目标消歧、主子群共享、三路配置保存、采样来源变更、故障间隔、趋势 PNG 与玩家通知过期 | `test_monitor_commands.py`、`test_monitor_database.py`、`test_monitor_service.py`、`test_data_maintenance.py` |
+| mcgetter 离线迁移 | SQLite v7 到 v8、群范围重映射、保留编号和趋势、冲突保护及备份 | `test_migrate_mcgetter_db.py` |
+| A/B 分包 | A ZIP 包含监控模块、字体与许可；解包后可导入并渲染 PNG；B ZIP 及 setuptools 包发现排除监控 | `test_release_packaging.py` |
 | 只读群命令与群附件 | 实例和 Probe 状态、问答权限及独立后台任务、`/aiask` 主备切换与冷却共享、`nbt_scan`后台跟踪与结束取消、附件来源和大小限制、引用身份、图片识别主备切换与仅传文字 | `test_readonly_commands.py`、`test_group_attachments.py` |
 | 模型恢复、用量及结果完整性 | 启动恢复、长输入预算与归档主备切换重试、持续重试与主备自动切换／冷却探测／双挂告警／超时暂停续接／异构协议兼容、审核主备切换与协议错隔离、主请求和审核拒绝未完成输出、任务与每日用量、费用估算和上限续期 | `test_continuous_api_retry.py`、`test_model_request_integrity.py`、`test_model_usage.py`、`test_model_recovery_summary.py` |
 | 审核材料与历史证据 | 原始记录续读、容量收缩、反馈使旧提案失效、脚本依赖与恢复材料、范围去重及归档原文回填 | `test_review_contract.py`、`test_review_material_contract.py` |

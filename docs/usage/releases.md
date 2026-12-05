@@ -1,4 +1,15 @@
-# 0.22.11 发布说明
+# 0.23.0 发布说明
+
+0.23.0 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次改动涉及 **A 端（AstrBot 插件）**、**B 端（Windows 主机）** 与 **Probe `0.7.0`**（八个目标均已重编）。请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B；已安装旧版 Probe 的服请正常停服，用本版 B 包 `probe/` 中同一 Minecraft 版本和加载器的 `0.7.0` JAR 替换旧文件。托管服要避免 Probe 请求刷屏并启用后台人数采样，需 Probe `0.7.0` 或更新版。已有托管窗口 `mcai tm` 若已升级至 `0.22.10` 或更新版本，无需为本次更新重启。A 端新增监控与趋势图依赖 `aiosqlite`、`mcstatus`、`Pillow`、`tzdata`，随 A 端 `requirements.txt` 安装，B 端仍独立运行，不引入这些依赖。下载及校验见 [GitHub Release v0.23.0](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.23.0)。
+
+| 模块 | 主要更新与修复（`c2d725a..c25a302`） |
+|---|---|
+| Probe 0.7.0 文件收件箱与临时文件回收 | Probe 升至 `0.7.0`，重编全部八个目标，通过文件收件箱（`request_watch`）接单，消除托管服控制台的 `mcai_probe request` 刷屏；B 端回收 Probe 交互临时文件，清理超过 120 秒的孤儿文件，遇旧版 Probe 自动回退至控制台通道，详见[服内探针](probe.md) |
+| 双源 MC 服务器监控、趋势图与玩家进出通报 | A 端新增 `mcai/monitor/`，用 `mcstatus` 的 SLP 轮询外置公网服，也可监控管理员手动绑定的 B 端托管服。B 实例不会自动公开，`/mc` 不展示 B 端简介 `description`。在线人数每分钟采样，写入 SQLite Schema 8 的 `trends.sqlite3`，按 48h／7d／30d 分层压缩；中文趋势图最长查 3650 天，内置 SIL OFL-1.1 许可的 Noto Sans CJK 子集字体，并标出不可达时段。共享子群只能查询；主群或未共享群用无参 `/mc` 列表时，自动归档失联 10 天的外置服；玩家进出通报走独立发件箱，15 分钟后停止投递，已结算记录 7 天后清理。A 可独立启动监控，也可热接入 B；完整源码附 `scripts/migrate_mcgetter_db.py`，可离线单向迁入 mcgetter Schema 7 历史数据，详见[MC 服务器监控与趋势](operations.md#mc-服务器监控与趋势) |
+| 群指令体系收口为 `/mc*` 与 `/ai*` | 服务器监控与直接运维统一使用 `/mc*`：`/mc`、`/mclist`、`/mcdata`、`/mcget`、`/mcids`、`/mcadd`、`/mcbind`、`/mcbind upgrade`、`/mcunbind`、`/mcup`、`/mcdel`、`/mcpurge`、`/mccleanup`、`/mcswitch`、`/mccmd`、`/mcschedule`。管理员可用 `b:实例ID` 直达未绑定托管服，`/mcswitch` 强制停止或强制重启时必须用 `b:实例ID` 二次确认。`/ai*` 用于 AI 排障与任务协作，`/mcai…` 仅兼容 AI 指令；误发 `/aiserver`、`/aiswitch`、`/aicmd`、`/aischedule` 时会收到迁移提示，详见[常用群指令](../../README.md#常用群指令) |
+| 独立监控设置页、三路写锁与存储治理 | Web 设置面板新增「服务器监控」页签，集中管理群级监控开关、子群共享和玩家进出通报；A 端用三路异步写锁串行保护配置保存；B 端新增 `GET /management/monitor_players`，复用 Probe 文件收件箱做后台人数采样；A 端数据占用统计、清理及 VACUUM 纳入 `trends.sqlite3`，详见[服务器监控设置](configuration.md#服务器监控) |
+
+## 0.22.11 发布说明
 
 0.22.11 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次改动同时涉及 **A 端（AstrBot 插件）** 与 **B 端（Windows 主机）**，请按[升级步骤](operations.md#升级步骤)配套更新 A 与 B；已有托管窗口 `mcai tm` 若已升级至 `0.22.10` 无需重启，随 B 包提供的 Probe 0.6.0 构建与 `0.22.3` 相同，已安装同构建的服无需替换 Probe JAR。升级不会自动覆盖已有运行时规则，本次 `AGENTS.md` 模板将群指令示例更新为 `/ai...`，建议升级后在「MCAI 设置 → 运行时规则」对比并按需合并（见[运行时规则](configuration.md#运行时规则)）。下载及校验见 [GitHub Release v0.22.11](https://github.com/KNaiFen/astrbot_plugin_mcai/releases/tag/v0.22.11)。
 
