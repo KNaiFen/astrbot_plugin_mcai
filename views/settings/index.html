@@ -413,37 +413,78 @@
         </dialog>
       </section>
       <section id="monitor" class="settings-section" aria-labelledby="monitor-title" hidden>
-        <header class="section-heading"><h2 id="monitor-title">服务器监控</h2><p>按群维护外置服和已绑定托管服。仅使用外置服时可留空 B 地址。</p></header>
+        <header class="section-heading">
+          <h2 id="monitor-title">服务器监控</h2>
+          <p>按群管理在用外置服与托管服、群共享关系和玩家进出通报；仅监控外置服时可留空 B 地址。</p>
+        </header>
         <div class="panel">
-          <div class="actions"><button type="button" id="monitor-refresh" class="secondary">刷新服务器清单</button></div>
-          <p id="monitor-b-status" role="status"></p>
-          <div id="monitor-scopes"></div>
-          <form id="monitor-server-form">
-            <h3 id="monitor-server-title">添加或绑定服务器</h3>
-            <datalist id="monitor-scope-options"></datalist>
-            <div class="setting-group">
-              <label>群 scope<input name="scope_id" list="monitor-scope-options" placeholder="平台ID:GroupMessage:群号" required></label>
-              <label>操作<select name="action">
-                <option value="add_external">添加外置服</option><option value="bind_managed">绑定 B 实例</option>
-                <option value="upgrade_to_managed">原地升级为托管服</option><option value="unbind_managed">解绑为外置服</option>
-                <option value="update">编辑服务器</option><option value="delete">归档</option><option value="purge">彻底删除</option>
-              </select></label>
-              <label>服务器 ID 或名称<input name="identifier"></label>
-              <label>B 实例<select name="instance_id"></select></label>
-              <label>显示名<input name="name"></label>
-              <label>公开地址<input name="host" placeholder="例如 play.example.com:25565"></label>
+          <div class="monitor-panel-head">
+            <div class="monitor-panel-title">
+              <h3>在用服务器</h3>
+              <p id="monitor-b-status" class="hint" role="status"></p>
             </div>
-            <div class="actions"><button type="submit">执行服务器操作</button></div>
-          </form>
+            <div class="toolbar">
+              <button type="button" id="monitor-refresh" class="secondary">刷新清单</button>
+              <button type="button" id="monitor-open-add">添加 / 绑定服务器</button>
+            </div>
+          </div>
+          <div id="monitor-scopes" class="monitor-scope-list" aria-live="polite"></div>
         </div>
-        <form id="monitor-settings-form" class="panel">
-          <h3>群共享与玩家进出通报</h3>
-          <p>群可填群号或完整 scope；完整 scope 将规则限定在一个平台实例。多个群或服务器 ID 用空格或逗号分隔。</p>
-          <h4>群共享</h4><div id="monitor-shares"></div>
-          <div class="actions"><button type="button" id="monitor-add-share" class="secondary">添加共享关系</button></div>
-          <h4>玩家进出通报</h4><div id="monitor-extras"></div>
-          <div class="actions"><button type="button" id="monitor-add-extra" class="secondary">添加通报规则</button><button type="submit">保存监控设置</button></div>
+        <form id="monitor-server-form" class="panel">
+          <div class="monitor-panel-title">
+            <h3 id="monitor-server-title">添加或管理服务器</h3>
+            <p id="monitor-server-hint" class="hint">新增外置公网服、绑定 B 端托管实例，或点击上方服务器按钮快速带入编辑。</p>
+          </div>
+          <datalist id="monitor-scope-options"></datalist>
+          <div class="setting-group">
+            <label>群 scope<input name="scope_id" list="monitor-scope-options" placeholder="平台ID:GroupMessage:群号" required></label>
+            <label>操作<select name="action">
+              <option value="add_external">添加外置服</option><option value="bind_managed">绑定 B 实例</option>
+              <option value="upgrade_to_managed">原地升级为托管服</option><option value="unbind_managed">解绑为外置服</option>
+              <option value="update">编辑服务器</option><option value="delete">归档</option><option value="purge">彻底删除</option>
+            </select></label>
+            <label>服务器 ID 或名称<input name="identifier"></label>
+            <label>B 实例<select name="instance_id"></select></label>
+            <label>显示名<input name="name"></label>
+            <label>公开地址<input name="host" placeholder="例如 play.example.com:25565"></label>
+          </div>
+          <div class="panel-footer">
+            <div class="actions">
+              <button type="submit">执行服务器操作</button>
+              <button type="button" id="monitor-server-reset" class="secondary">重置表单</button>
+            </div>
+          </div>
         </form>
+        <form id="monitor-settings-form" class="panel">
+          <div class="monitor-panel-title">
+            <h3>群共享与玩家进出通报</h3>
+            <p class="hint">主群可填群号或完整 scope（平台ID:GroupMessage:群号，限定单一平台实例）；多个群号或服务器 ID 用空格或逗号分隔。</p>
+          </div>
+          <div class="monitor-rule-section">
+            <div class="monitor-sub-head">
+              <h4 class="group-title">群共享关系</h4>
+              <button type="button" id="monitor-add-share" class="secondary">添加共享关系</button>
+            </div>
+            <div id="monitor-shares" class="rule-list"></div>
+          </div>
+          <div class="sub-block monitor-rule-section">
+            <div class="monitor-sub-head">
+              <h4 class="group-title">玩家进出通报</h4>
+              <button type="button" id="monitor-add-extra" class="secondary">添加通报规则</button>
+            </div>
+            <div id="monitor-extras" class="rule-list"></div>
+          </div>
+          <div class="panel-footer">
+            <div class="actions"><button type="submit">保存监控设置</button></div>
+          </div>
+        </form>
+        <details id="monitor-archived-panel" class="panel monitor-archived">
+          <summary id="monitor-archived-summary">已归档服务器（0 台）</summary>
+          <div class="details-body">
+            <p class="hint">已归档服务器不再显示于上方在用清单与后台采样中，历史趋势仍保留（可用 /mcids 查编号并用 /mcdata 倒查）。彻底删除将永久清除其历史趋势且编号不复用。</p>
+            <div id="monitor-archived-list" class="data-list" aria-live="polite"></div>
+          </div>
+        </details>
       </section>
       <section id="storage" class="settings-section" aria-labelledby="storage-title">
         <header class="section-heading">

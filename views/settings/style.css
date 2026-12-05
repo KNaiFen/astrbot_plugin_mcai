@@ -360,6 +360,27 @@ details { border: 0; }
 .diag-item-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; overflow-wrap: anywhere; }
 .diag-item-meta { display: block; font-weight: 400; }
 
+.monitor-panel-head, .monitor-sub-head, .monitor-rule-head, .monitor-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+}
+.monitor-panel-title { display: grid; gap: 4px; min-width: 0; }
+.monitor-scope-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.monitor-row-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; overflow-wrap: anywhere; }
+.monitor-server-name { font-size: 15.5px; font-weight: 700; color: var(--text); }
+.monitor-id { font-variant-numeric: tabular-nums; }
+.monitor-server-item .data-actions { margin: 0; }
+.monitor-server-item .data-actions button { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+.monitor-server-item.is-archived { opacity: .88; }
+.monitor-rule-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.monitor-rule-card { gap: 10px; padding: 14px 16px; background: var(--subtle); }
+.monitor-rule-label { font-size: 14px; font-weight: 700; color: var(--text); }
+.monitor-rule-card .setting-row { min-height: 44px; padding: 6px 0; }
+.monitor-archived > summary { padding: 2px 0; font-size: 15px; }
+
 @media (max-width: 760px) {
   .settings-page { padding: 22px 16px 32px; }
   .settings-layout { display: block; }

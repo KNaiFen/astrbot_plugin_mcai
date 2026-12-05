@@ -28,7 +28,7 @@ MCOps 由三部分组成，可以装在同一台 Windows 电脑上，也可以�
 
 ## 下载与环境要求
 
-当前版本为 **0.24.0**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.24.0 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcops/releases/tag/v0.24.0)及[更新日志](docs/usage/releases.md)。
+当前版本为 **0.24.1**，A、B 和托管窗口请保持同一版本（协议 `mcai-9`）。见 [0.24.1 下载与校验和](https://github.com/KNaiFen/astrbot_plugin_mcops/releases/tag/v0.24.1)及[更新日志](docs/usage/releases.md)。
 
 - **A 插件包**：`astrbot_plugin_mcops.zip`（也可以直接在 AstrBot 插件页填仓库地址安装）
 - **B 主机包**：`mcai_windows_host-<版本>.zip`（里面自带可选的服内诊断探针 Probe 0.8.0；B 端 CLI 与包名保持 `mcai` 兼容）
@@ -86,7 +86,7 @@ Copy-Item -LiteralPath '.\instances.example.json' -Destination '.\instances.json
 1. 打开 AstrBot 插件管理页，上传 `astrbot_plugin_mcops.zip`（或通过仓库地址安装）并启用，点进 **「MCOps 管理控制台」**（插件「MC 运维台」设置视图）。
 2. 在 **主机连接** 填好 B 地址（同机部署填 `https://127.0.0.1:18765`）、共享令牌和第 1 步复制的证书指纹，点 **测试连接** 通过后保存。
 3. 在 **模型与能力** 选好你配在 AstrBot 里的排障模型和审核模型（可以选同一个，审核会独立运行），点 **保存并测试、自动配置**。
-4. 在 **群与通知** 填好管理员 QQ 和允许使用的群号并保存，然后去群里发一句 `/ai`（或 `/aihelp`），收到帮助回复就大功告成了。
+4. 在 **群与通知** 填好管理员 QQ 和允许使用的群号并保存，然后去群里发一句 `/aihelp`（或 `/mchelp`），收到帮助回复就大功告成了。
 
 ### 第 4 步：可选装上服内探针 Probe
 
@@ -113,20 +113,21 @@ Copy-Item -LiteralPath '.\instances.example.json' -Destination '.\instances.json
 
 ## 常用群指令
 
-方括号 `[]` 表示可选内容，实际发送时不用打方括号；如果改过 AstrBot 唤醒前缀，把 `/` 换成你的前缀即可。旧版 `/mcai…` 仅继续兼容 AI 命令。
+方括号 `[]` 表示可选内容，实际发送时不用打方括号；如果改过 AstrBot 唤醒前缀，把 `/` 换成你的前缀即可。旧版 `/mcai…` 前缀已不再兼容，发送时会提示更换后的新指令。
 
 **服务器监控与直接运维（`/mc*`）**
 
 | 指令 | 谁能用 | 做什么 |
 |---|---|---|
-| `/mc [目标]` / `/mclist` | 群成员 | 列出本群在用服务器，或用 `/mc 目标` 查单服状态 |
-| `/mcdata [目标] [时间]` / `/mcget 目标` / `/mcids` | 群成员 | 看历史人数趋势、查公开地址、列出在用和归档编号 |
+| `/mc [目标]` / `/mclist` | 群成员 | 查本群全部服务器实时人数或单服详情；`/mclist` 仅列出在用服务器 |
+| `/mcdata [目标] [时间]` / `/mcget 目标` / `/mcids` | 群成员 | 看历史人数趋势（纯图）、查公开地址、列出在用和归档编号 |
 | `/mcadd` / `/mcbind` / `/mcunbind` | 管理员 | 添加外置服、绑定托管服或切换采样来源 |
-| `/mcup` / `/mcdel` / `/mcpurge` / `/mccleanup` | 管理员 | 修改、归档、彻底删除服务器，或清理陈旧外置服 |
+| `/mcupdate` / `/mcdel` / `/mcpurge` / `/mccleanup` | 管理员 | 修改、归档、彻底删除服务器，或清理陈旧外置服 |
 | `/mcswitch 目标 start\|stop\|restart\|forcestop\|forcerestart` | 管理员 | 启停或重启托管服；强制操作按回执用 `b:实例ID` 二次确认 |
 | `/mccmd 目标`（换行写命令） | 管理员 | 向托管服直发已核对的单行 MC 命令，查看命令回执或新增控制台输出 |
-| `/mcschedule list` | 群成员 | 查看定时备份和定时重启计划 |
-| `/mcschedule pause\|resume\|delete 编号` | 管理员 | 暂停、恢复或删除定时计划 |
+| `/mctime list` | 群成员 | 查看定时备份和定时重启计划 |
+| `/mctime pause\|resume\|delete 编号` | 管理员 | 暂停、恢复或删除定时计划 |
+| `/mchelp` | 群成员 | 查看群指令帮助（等同 `/aihelp`） |
 
 **AI 排障与任务（`/ai*`）**
 
@@ -144,7 +145,7 @@ Copy-Item -LiteralPath '.\instances.example.json' -Destination '.\instances.json
 | `/aipause 任务名` / `/airesume 任务名` | 管理员 | 暂停任务保存现场 / 继续排查 |
 | `/aistop 任务名` | 管理员 | 放弃并中止任务，释放服务器占用 |
 | `/aidone 任务名 [归档\|不归档]` | 管理员 | 结束任务并释放占用；默认验收归档（暂停或未完多轮时默认仅收尾），可显式指定 `归档`／`不归档` |
-| `/ai` / `/aihelp` | 群成员 | 查看群指令帮助 |
+| `/aihelp` | 群成员 | 查看群指令帮助（等同 `/mchelp`） |
 
 ## 更多使用文档
 

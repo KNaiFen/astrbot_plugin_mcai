@@ -264,21 +264,20 @@ MC_COMMANDS = frozenset(
         "mcdata",
         "mcget",
         "mcids",
+        "mchelp",
         "mcswitch",
         "mccmd",
-        "mcschedule",
+        "mctime",
         "mcadd",
         "mcbind",
         "mcunbind",
-        "mcup",
+        "mcupdate",
         "mcdel",
         "mcpurge",
         "mccleanup",
     }
 )
-COMMAND_RE_BODY = (
-    rf"/(?:{'|'.join(sorted(AI_COMMANDS | LEGACY_AI_COMMANDS.keys() | MC_COMMANDS))})\b"
-)
+COMMAND_RE_BODY = rf"/(?:{'|'.join(sorted(AI_COMMANDS | MC_COMMANDS))})\b"
 
 
 def space_commands(text):

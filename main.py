@@ -39,6 +39,7 @@ from .mcai.model_usage import parse_prices, task_usage
 from .mcai.monitor.config_store import MonitorConfigManager
 from .mcai.monitor.database import AmbiguousPurgeTargetError, TrendDatabase
 from .mcai.monitor.formatters import (
+    MAX_STATUS_SERVERS,
     format_all_server_ids,
     format_ambiguous_purge_message,
     format_binding,
@@ -46,7 +47,6 @@ from .mcai.monitor.formatters import (
     format_server_address,
     format_status,
     format_target,
-    format_trend_range,
 )
 from .mcai.monitor.mcdata_args import parse_mcdata_arguments
 from .mcai.monitor.monitor_service import MonitorService
@@ -85,7 +85,7 @@ from .mcai.tasks import (
 from .mcai.tracing import trace_event
 from .mcai.workspace import Workspace
 
-ALL_COMMANDS = AI_COMMANDS | LEGACY_AI_COMMANDS.keys() | MC_COMMANDS
+ALL_COMMANDS = AI_COMMANDS | MC_COMMANDS
 MEMBER_COMMANDS = frozenset(
     {
         "aisay",
@@ -99,20 +99,25 @@ MEMBER_COMMANDS = frozenset(
         "mcdata",
         "mcget",
         "mcids",
-        "mcschedule",
+        "mchelp",
+        "mctime",
     }
 )
-MOVED_HARD_COMMANDS = {
-    f"{prefix}{old}": new
-    for prefix in ("ai", "mcai")
-    for old, new in (
-        ("server", "mc"),
-        ("switch", "mcswitch"),
-        ("cmd", "mccmd"),
-        ("schedule", "mcschedule"),
-    )
+MOVED_COMMANDS = {
+    "aiserver": "mc",
+    "aiswitch": "mcswitch",
+    "aicmd": "mccmd",
+    "aischedule": "mctime",
+    "mcschedule": "mctime",
+    "mcup": "mcupdate",
 }
-HELP_ALIASES = frozenset({"ai"})
+LEGACY_MCAI_MOVED = {
+    "mcaiserver": "mc",
+    "mcaiswitch": "mcswitch",
+    "mcaicmd": "mccmd",
+    "mcaischedule": "mctime",
+}
+HELP_ALIASES = frozenset({"mchelp"})
 GROUP_MESSAGE_PART_LIMIT = 1800
 DEFAULT_GROUP_FORWARD_THRESHOLD = 400
 MAX_INCIDENT_NOTIFY_AGE = 1800
@@ -120,7 +125,7 @@ MAX_INCIDENT_BATCH_LINES = 8
 ACK_EMOJI_ID = "476"
 HELP_TEXT = (
     "MCOps 群命令指南\n"
-    "说明：任务名不含空格、最多 40 字；命令与参数间留空格；有唤醒前缀限制时请带前缀（默认 / ）或 @Bot；旧版 /mcai… 前缀暂作兼容保留。\n"
+    "说明：任务名不含空格、最多 40 字；命令与参数间留空格；有唤醒前缀限制时请带前缀（默认 / ）或 @Bot。\n"
     "\n"
     "【AI 排障与任务】\n"
     "• 只读 AI 问答（默认仅管理员，不改文件不发命令）：\n"
@@ -153,23 +158,23 @@ HELP_TEXT = (
     "• 结束任务： “/aidone 任务名 [归档|不归档]” （暂停或有未完成多轮方案时默认仅收尾，否则默认验收并归档；也支持 --archive／--no-archive／手动）。\n"
     "\n"
     "【MC 监控与控服】\n"
-    "• 群成员： “/mc [目标]” 查状态， “/mclist” 列在用服务器， “/mcget 目标” 查地址， “/mcids” 列全部编号。\n"
+    "• 群成员： “/mc [目标]” 查在线人数或单服详情， “/mclist” 仅列在用服务器， “/mcget 目标” 查地址， “/mcids” 列全部编号。\n"
     "• 趋势： “/mcdata [目标] [时间]” ，例如 “/mcdata 1 12h” 或 “/mcdata 7d” 。\n"
-    "• 定时计划：群成员使用 “/mcschedule list” ，管理员使用 “/mcschedule pause|resume|delete 编号” 。\n"
+    "• 定时计划：群成员使用 “/mctime list” ，管理员使用 “/mctime pause|resume|delete 编号” 。\n"
     "• 管理员： “/mcadd 名称 地址” 、 “/mcbind B实例ID [显示名] [公开地址]” 、 “/mcbind upgrade 目标 B实例ID” 、 “/mcunbind 目标 [外置地址]” 。\n"
-    "• 管理员： “/mcup 目标 新名称|新地址” 、 “/mcdel 目标” 归档、 “/mcpurge 目标” 清除历史、 “/mccleanup” 清理陈旧外置服。\n"
+    "• 管理员： “/mcupdate 目标 新名称|新地址” 、 “/mcdel 目标” 归档、 “/mcpurge 目标” 清除历史、 “/mccleanup” 清理陈旧外置服。\n"
     "• 启停托管服： “/mcswitch 目标 start|stop|restart|forcestop|forcerestart [confirm]” ，强制动作按提示确认。\n"
     "• 控制台： “/mccmd 目标 命令” ，也可把命令写在下一行。停服与重启请用 “/mcswitch” 。\n"
     "\n"
     "【帮助】\n"
-    "• 查看本帮助： “/ai” 或 “/aihelp”"
+    "• 查看本帮助： “/aihelp” 或 “/mchelp”"
 )
 
 
 def canonical_command(name: str) -> str:
     if name in HELP_ALIASES:
         return "aihelp"
-    return LEGACY_AI_COMMANDS.get(name, name)
+    return name
 
 
 def parse_mccmd(raw_text: str) -> tuple[str, str]:
@@ -228,7 +233,7 @@ def _close_suffix_commands(sub: str, *, allow_fuzzy: bool) -> list[str]:
 
 
 def command_typo_message(text):
-    """Return a helpful correction hint for mistyped /ai... or /mcai... commands, or None."""
+    """Return a helpful correction hint for mistyped /ai..., /mc..., or retired /mcai... commands, or None."""
     raw = text.strip()
     has_slash = raw.startswith("/")
     stripped = raw.removeprefix("/")
@@ -237,46 +242,96 @@ def command_typo_message(text):
     head, *rest = stripped.split(maxsplit=1)
     tail = rest[0] if rest else ""
     lower_head = head.lower()
-    if moved := MOVED_HARD_COMMANDS.get(lower_head):
+    if moved := MOVED_COMMANDS.get(lower_head):
+        if lower_head in ("mcschedule", "mcup"):
+            return f"“/{head}” 已改为 “/{moved}”，请改用 “/{moved}” 。"
         return f"“/{head}” 已归入 /mc 系列，请改用 “/{moved}” 。"
-    if head in ALL_COMMANDS:
-        if not has_slash:
-            return None
-        target = canonical_command(head)
-        corrected = f"/{target} {tail}".strip() if tail else f"/{target}"
-        return f"多输入了一个 / （或 @Bot 时无需再加 /），请发送 “{corrected}” 。"
     if lower_head == "mcai":
         if not tail:
             return (
-                "指令前缀已改为 /ai，请在 ai 后直接接子命令（不加空格），例如查看帮助请发送 “/aihelp” ，"
-                "查看服务端状态请发送 “/mc” 。"
+                "旧前缀 /mcai 已更换，不再兼容。请改用 /ai… 或 /mc… 指令，"
+                "例如查看帮助请发送 “/aihelp” 或 “/mchelp” ，查看服务端状态请发送 “/mc” 。"
             )
         sub, *more = tail.split(maxsplit=1)
-        candidate = "ai" + sub.lower()
+        sub_lower = sub.lower()
+        if moved_sub := MOVED_COMMANDS.get("ai" + sub_lower):
+            suggestion = f"/{moved_sub} {more[0]}".strip() if more else f"/{moved_sub}"
+            return (
+                f"旧前缀 /mcai 已更换，不再兼容，请改用 “{suggestion}” 。\n"
+                "发送 “/aihelp” 或 “/mchelp” 可查看全部指令。"
+            )
+        candidate = "ai" + sub_lower
         if candidate in AI_COMMANDS:
             suggestion = f"/{candidate} {more[0]}".strip() if more else f"/{candidate}"
             return (
-                f"MCOps 指令中间不加空格，你想使用的是不是 “{suggestion}” ？\n"
-                "发送 “/aihelp” 可查看全部指令格式。"
+                f"旧前缀 /mcai 已更换（且指令名间不加空格），请改用 “{suggestion}” 。\n"
+                "发送 “/aihelp” 或 “/mchelp” 可查看全部指令。"
             )
         if sub.isascii():
-            close = _close_suffix_commands(sub.lower(), allow_fuzzy=True)
+            close = _close_suffix_commands(sub_lower, allow_fuzzy=True)
             if close:
                 guesses = " 或 ".join(f"“/{item}”" for item in close)
                 return (
-                    f"没有 “/{head} {sub}” 这个指令（指令名间不加空格）。"
-                    f"你是不是想用 {guesses} ？发送 “/aihelp” 可查看全部指令。"
+                    f"旧前缀 /mcai 已更换，不再兼容。你是不是想用 {guesses} ？\n"
+                    "发送 “/aihelp” 或 “/mchelp” 可查看全部指令。"
                 )
         return (
-            "请使用具体 MCOps 指令，例如查状态用 “/mc” ，建任务用 “/ainew 任务名 问题描述” ；"
-            "发送 “/aihelp” 可查看全部指令。"
+            "旧前缀 /mcai 已更换，不再兼容。请改用 /ai… 或 /mc… 指令，"
+            "例如查状态用 “/mc” ，建任务用 “/ainew 任务名 问题描述” ，发送 “/aihelp” 或 “/mchelp” 查看全部指令。"
         )
+    if lower_head in LEGACY_MCAI_MOVED:
+        target = LEGACY_MCAI_MOVED[lower_head]
+        return f"旧前缀 /mcai 已更换，不再兼容，“/{head}” 请改用 “/{target}” 。"
+    if target := LEGACY_AI_COMMANDS.get(lower_head):
+        if tail:
+            return f"旧前缀 /mcai 已更换，不再兼容，请改用 “/{target} {tail}” 。"
+        return f"旧前缀 /mcai 已更换，不再兼容，“/{head}” 请改用 “/{target}” 。"
+    if lower_head.startswith("mcai"):
+        sub = lower_head.removeprefix("mcai")
+        matched_legacy = next(
+            (
+                cmd
+                for cmd in sorted(
+                    (*LEGACY_AI_COMMANDS.keys(), *LEGACY_MCAI_MOVED.keys()),
+                    key=len,
+                    reverse=True,
+                )
+                if lower_head.startswith(cmd)
+            ),
+            None,
+        )
+        if matched_legacy:
+            target = (
+                LEGACY_AI_COMMANDS.get(matched_legacy)
+                or LEGACY_MCAI_MOVED[matched_legacy]
+            )
+            after = stripped[len(matched_legacy) :]
+            if target == "aihelp":
+                return "旧前缀 /mcai 已更换，不再兼容，查看帮助请直接发送 “/aihelp” 或 “/mchelp” 。"
+            return (
+                f"旧前缀 /mcai 已更换，不再兼容（且指令与参数间需加空格），请改用 “/{target} {after}” 。\n"
+                "发送 “/aihelp” 或 “/mchelp” 可查看全部指令。"
+            )
+        if re.fullmatch(r"mcai[a-z0-9_-]*", lower_head):
+            close = _close_suffix_commands(sub, allow_fuzzy=True) if sub else []
+            if close:
+                guesses = " 或 ".join(f"“/{item}”" for item in close)
+                return (
+                    f"旧前缀 /mcai 已更换，不再兼容。你是不是想用 {guesses} ？\n"
+                    "发送 “/aihelp” 或 “/mchelp” 可查看全部可用指令。"
+                )
+            return (
+                "旧前缀 /mcai 已更换，不再兼容，请改用 /ai… 或 /mc… 指令；"
+                "发送 “/aihelp” 或 “/mchelp” 查看全部可用指令。"
+            )
+    if head in ALL_COMMANDS:
+        if not has_slash:
+            return None
+        target = head if head in HELP_ALIASES else canonical_command(head)
+        corrected = f"/{target} {tail}".strip() if tail else f"/{target}"
+        return f"多输入了一个 / （或 @Bot 时无需再加 /），请发送 “{corrected}” 。"
     if lower_head == "ai":
         if not tail:
-            if has_slash and head == "ai":
-                return "多输入了一个 / （或 @Bot 时无需再加 /），请发送 “/ai” 。"
-            if head != "ai":
-                return "指令区分大小写，请使用全小写： “/ai” 。"
             return None
         sub, *more = tail.split(maxsplit=1)
         candidate = "ai" + sub.lower()
@@ -284,11 +339,13 @@ def command_typo_message(text):
             suggestion = f"/{candidate} {more[0]}".strip() if more else f"/{candidate}"
             return (
                 f"MCOps 指令中间不加空格，你想使用的是不是 “{suggestion}” ？\n"
-                "发送 “/aihelp” 可查看全部指令格式。"
+                "发送 “/aihelp” 或 “/mchelp” 可查看全部指令格式。"
             )
         return None
     if lower_head in ALL_COMMANDS:
-        target = canonical_command(lower_head)
+        target = (
+            lower_head if lower_head in HELP_ALIASES else canonical_command(lower_head)
+        )
         corrected = f"/{target} {tail}".strip() if tail else f"/{target}"
         return f"指令区分大小写，请使用全小写： “{corrected}” 。"
     matched = next(
@@ -300,24 +357,14 @@ def command_typo_message(text):
         None,
     )
     if matched:
-        target = canonical_command(matched)
+        target = matched if matched in HELP_ALIASES else canonical_command(matched)
         after = stripped[len(matched) :]
-        if target == "aihelp":
-            return "直接发送 “/aihelp” 即可查看全部命令帮助（后面无需附加字符）。"
+        if target in ("aihelp", "mchelp"):
+            return f"直接发送 “/{target}” 即可查看全部命令帮助（后面无需附加字符）。"
         return (
             f"指令和参数之间需要加空格，例如 “/{target} {after}” 。\n"
             "发送 “/aihelp” 可查看完整用法。"
         )
-    if lower_head.startswith("mcai") and re.fullmatch(r"mcai[a-z0-9_-]*", lower_head):
-        sub = lower_head.removeprefix("mcai")
-        close = _close_suffix_commands(sub, allow_fuzzy=True) if sub else []
-        if close:
-            guesses = " 或 ".join(f"“/{item}”" for item in close)
-            return (
-                f"没有 “/{head}” 这个指令。你是不是想用 {guesses} ？\n"
-                "发送 “/aihelp” 可查看全部可用指令。"
-            )
-        return f"没有 “/{head}” 这个指令。请发送 “/aihelp” 查看全部可用指令。"
     if lower_head.startswith("ai") and re.fullmatch(r"ai[a-z0-9_-]*", lower_head):
         sub = lower_head.removeprefix("ai")
         if len(sub) >= 3:
@@ -329,17 +376,6 @@ def command_typo_message(text):
                     "发送 “/aihelp” 可查看全部可用指令。"
                 )
     return None
-
-
-class McaiCommandFilter(filter.CustomFilter):
-    """Allow bare /ai as an alias for /aihelp without intercepting `/ai <text>`."""
-
-    def filter(self, event: AstrMessageEvent, cfg) -> bool:
-        stripped = event.get_message_str().strip()
-        if not stripped:
-            return False
-        head, *rest = stripped.split(maxsplit=1)
-        return not (head in HELP_ALIASES and rest)
 
 
 class McaiCommandAttemptFilter(filter.CustomFilter):
@@ -992,11 +1028,11 @@ class MCAI(Star):
                 return "\n".join(lines) or "当前没有定时计划。"
             if not parts or parts[0] not in ("pause", "resume", "delete"):
                 raise ValueError(
-                    "用法：“/mcschedule list” 查看定时计划，或管理员使用 “/mcschedule pause|resume|delete 编号” （编号可从 list 获取）。"
+                    "用法：“/mctime list” 查看定时计划，或管理员使用 “/mctime pause|resume|delete 编号” （编号可从 list 获取）。"
                 )
             if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{32}", parts[1]):
                 raise ValueError(
-                    f"请提供正确的 32 位定时计划编号（可先用 “/mcschedule list” 查看）。\n用法：“/mcschedule {parts[0]} 编号”"
+                    f"请提供正确的 32 位定时计划编号（可先用 “/mctime list” 查看）。\n用法：“/mctime {parts[0]} 编号”"
                 )
             if not is_admin:
                 raise ValueError("只有管理员可暂停、恢复或删除定时计划。")
@@ -1241,21 +1277,37 @@ class MCAI(Star):
                 label=format_target(target),
                 public_host=target.host,
             )
-        if command in ("mc", "mclist"):
+        if command == "mc":
+            removed = (
+                await self.cleanup_monitor_servers(scope) if not access.is_child else []
+            )
+            servers = await self.trend_db.get_all_servers(scope)
+            if not servers:
+                text = "本群暂无在用服务器。"
+                return (
+                    f"{format_cleanup_message(removed)}\n\n{text}" if removed else text
+                )
+            targets = [ServerTarget.from_record(scope, row) for row in servers.values()]
+            shown = targets[:MAX_STATUS_SERVERS]
+            omitted = max(0, len(targets) - len(shown))
+            snapshots = await self.monitor_service.query_snapshots(shown)
+            lines = [
+                format_status(target, snapshot, offline_reason=reason)
+                for target, snapshot, reason in snapshots
+            ]
+            if omitted:
+                lines.append(f"另有 {omitted} 台服务器未显示，请使用 /mc <ID> 单独查询")
+            text = "\n".join(lines)
+            return f"{format_cleanup_message(removed)}\n\n{text}" if removed else text
+        if command == "mclist":
             if tail:
                 raise ValueError("用法：“/mclist” 列出本群在用服务器")
-            removed = (
-                await self.cleanup_monitor_servers(scope)
-                if command == "mc" and not access.is_child
-                else []
-            )
             servers = await self.trend_db.get_all_servers(scope)
             listing = "\n".join(
                 format_target(ServerTarget.from_record(scope, row))
                 for row in servers.values()
             )
-            text = listing or "本群暂无在用服务器。"
-            return f"{format_cleanup_message(removed)}\n\n{text}" if removed else text
+            return listing or "本群暂无在用服务器。"
         if command == "mcids":
             if tail:
                 raise ValueError("用法：“/mcids” 列出全部在用和已删除的服务器")
@@ -1297,7 +1349,7 @@ class MCAI(Star):
                 )
         elif command == "mcunbind" and 1 <= len(parts) <= 2:
             action, fields = "unbind_managed", dict(zip(("identifier", "host"), parts))
-        elif command == "mcup" and len(parts) >= 2:
+        elif command == "mcupdate" and len(parts) >= 2:
             action = "update"
             value = " ".join(parts[1:])
             try:
@@ -1321,7 +1373,7 @@ class MCAI(Star):
                 "mcadd": "名称 地址",
                 "mcbind": "B实例ID [显示名] [公开地址] | upgrade 目标 B实例ID",
                 "mcunbind": "目标 [外置地址]",
-                "mcup": "目标 新名称|新地址",
+                "mcupdate": "目标 新名称|新地址",
                 "mcdel": "目标",
                 "mcpurge": "目标",
                 "mccleanup": "",
@@ -1396,11 +1448,10 @@ class MCAI(Star):
 
     @filter.command(
         "aihelp",
-        alias=(ALL_COMMANDS - {"aihelp"}) | HELP_ALIASES,
+        alias=(ALL_COMMANDS - {"aihelp"}),
         priority=100,
     )
     @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE, priority=100)
-    @filter.custom_filter(McaiCommandFilter, priority=100)
     async def commands(self, event: AstrMessageEvent):
         # A live install with no configured providers still needs its outbox
         # and must report configuration errors when a command arrives.
@@ -1412,7 +1463,7 @@ class MCAI(Star):
         raw_command, *arguments = text.split(maxsplit=1)
         tail = arguments[0] if arguments else ""
         raw_command = raw_command.removeprefix("/")
-        if raw_command not in ALL_COMMANDS and raw_command not in HELP_ALIASES:
+        if raw_command not in ALL_COMMANDS:
             return
         command = canonical_command(raw_command)
         group = event.get_group_id()
@@ -1514,7 +1565,7 @@ class MCAI(Star):
                 if not is_admin:
                     status = "rejected"
                     yield reply(
-                        "该指令仅管理员可用。普通成员可使用 “/aisay 任务名 内容” 补充线索，或 “/aihelp” 查看可用指令。"
+                        "该指令仅管理员可用。普通成员可使用 “/aisay 任务名 内容” 补充线索，或 “/aihelp” / “/mchelp” 查看可用指令。"
                     )
                     return
             if command == "aihelp":
@@ -1526,7 +1577,7 @@ class MCAI(Star):
                     group_id=group,
                     platform_id=event.get_platform_id(),
                 )
-            if command == "mcschedule":
+            if command == "mctime":
                 if tail.strip() != "list":
                     self.require_monitor_write(access.raw_scope_id)
                 text = await self.manage_schedules(tail, is_admin, sender)
@@ -1535,15 +1586,7 @@ class MCAI(Star):
                 return
             if command == "mcdata":
                 charts, warning = await self.monitor_charts(access.data_scope_id, tail)
-                groups = [
-                    [
-                        Plain(
-                            format_trend_range(chart.server_label, chart.range_label)
-                        ),
-                        Image.fromBase64(chart.image_base64),
-                    ]
-                    for chart in charts
-                ]
+                groups = [[Image.fromBase64(chart.image_base64)] for chart in charts]
                 if onebot and len(groups) > 1:
                     yield event.chain_result(
                         [

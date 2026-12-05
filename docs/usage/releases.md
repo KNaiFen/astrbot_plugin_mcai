@@ -1,4 +1,13 @@
-# 0.24.0 发布说明
+# 0.24.1 发布说明
+
+0.24.1 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次运行时改动仅涉及 **A 端（AstrBot 插件）**：若 B 端、托管窗口与 Probe `0.8.0` 已在 `0.24.0` 或 `0.23.1`，只需更新 A 端插件即可，无需重启 B 端、托管窗口或替换 Probe JAR；从更旧版本升级请按[升级步骤](operations.md#升级步骤)配套更新。随 B 包提供的 Probe `0.8.0` 构建与 `0.24.0` 相同。下载及校验见 [GitHub Release v0.24.1](https://github.com/KNaiFen/astrbot_plugin_mcops/releases/tag/v0.24.1)。
+
+| 模块 | 主要更新与修复（`8c44d59`） |
+|---|---|
+| 群指令体验优化与前缀收口 | 无参 `/mc` 改为批量查询并展示本群全部在用服务器实时在线人数（区分 `N 人在线`、`未运行` 与 `无法取得在线状态`，移除普通已登记服的 `[托管]` 标识），`/mclist` 保持仅列出在用服务器清单；恢复 `/mchelp` 作为 `/aihelp` 别名；`/mcschedule` 更名为 `/mctime`，`/mcup` 更名为 `/mcupdate`（误输旧名时提示新指令）；`/mcdata` 改为直接发送纯趋势图，不再附带多余文字标题（单图与 QQ 合并转发节点均仅含图片）；快通道保持 `/airun` 且彻底移除裸 `/ai` 注册（不再拦截其他插件或默认对话的 `/ai` 消息）；正式停用旧版 `/mcai*` 兼容，发送 `/mcai` 或任意 `/mcai*` 均返回“旧前缀 `/mcai` 已更换”及新指令指引而不创建任务，详见[常用群指令](../../README.md#常用群指令)与[MC 服务器监控与趋势](operations.md#mc-服务器监控与趋势) |
+| Web 控制台显示名与「服务器监控」页美化 | 在 `metadata.yaml` 中新增 AstrBot v4.30.0 `views` 视图声明，将 `views/settings` 展示标题定为「MCOps 管理控制台」并补充简介，解决 AstrBot 侧边栏与插件详情页显示裸英文 `settings` 的问题；重构「服务器监控」页视觉层次以对齐其余管理面板，并将已归档服务器独立移至页面最底部的折叠面板 |
+
+## 0.24.0 发布说明
 
 0.24.0 继续使用 `mcai-9`（A 端最低要求 AstrBot **v4.30.0**）。本次更新将 AstrBot 插件正式更名为 **`astrbot_plugin_mcops`（MC 运维台 / MCOps）**，插件包与仓库地址同步迁移至 `astrbot_plugin_mcops.zip` 与 [KNaiFen/astrbot_plugin_mcops](https://github.com/KNaiFen/astrbot_plugin_mcops)，数据目录与配置文件路径相应切换为 `AstrBot/data/plugin_data/astrbot_plugin_mcops/` 与 `astrbot_plugin_mcops_config.json`；B 端 Python 包 `mcai`、CLI `mcai host/tm`、`mcai_windows_host-0.24.0.zip` 与随包提供的 **Probe `0.8.0`** 保持完全兼容（Probe `0.8.0` 构建与 `0.23.1` 相同，已安装 `0.8.0` 的服无需替换 Probe JAR；已有 `0.23.1` 的 B 端与托管窗口继续兼容，按[升级步骤](operations.md#升级步骤)同步更新即可对齐版本）。从旧 `astrbot_plugin_mcai`（及可选旧 `astrbot_mcgetter`）升级请停掉 AstrBot 后使用新增的一键离线迁移脚本 `scripts/migrate_to_mcops.py`，详见[离线自动迁移](operations.md#从旧版插件离线自动迁移)。下载及校验见 [GitHub Release v0.24.0](https://github.com/KNaiFen/astrbot_plugin_mcops/releases/tag/v0.24.0)。
 

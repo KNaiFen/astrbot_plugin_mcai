@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from itertools import batched
 
 from .config_store import MonitorConfigSnapshot
@@ -64,6 +64,68 @@ class MonitorService:
         include_players: bool = False,
     ) -> ServerStatusSnapshot | None:
         return await self.provider.query(target, include_players=include_players)
+
+    async def query_snapshots(
+        self, targets: Sequence[ServerTarget]
+    ) -> list[tuple[ServerTarget, ServerStatusSnapshot | None, str | None]]:
+        managed_ids = {}
+        hosts: dict[int, str] = {}
+        slp_targets: dict[str, ServerTarget] = {}
+        for index, target in enumerate(targets):
+            if target.source_kind == "managed":
+                managed_ids[target.managed_instance] = None
+            else:
+                try:
+                    host = parse_server_address(target.host).value
+                except ServerAddressError:
+                    continue
+                hosts[index] = host
+                slp_targets.setdefault(host, target)
+
+        async with asyncio.TaskGroup() as group:
+            probe = group.create_task(self._managed_batch(managed_ids))
+            slp = group.create_task(self._slp_batch(slp_targets, include_players=False))
+        items, slp_results = probe.result(), slp.result()
+
+        fallbacks: dict[str, ServerTarget] = {}
+        for index, target in enumerate(targets):
+            if (
+                target.source_kind == "managed"
+                and (
+                    host := self.provider.managed.slp_fallback_host(
+                        target, items.get(target.managed_instance)
+                    )
+                )
+                is not None
+            ):
+                hosts[index] = host
+                if host not in slp_results:
+                    fallbacks.setdefault(host, target)
+        if fallbacks:
+            slp_results.update(await self._slp_batch(fallbacks, include_players=False))
+
+        results: list[tuple[ServerTarget, ServerStatusSnapshot | None, str | None]] = []
+        for index, target in enumerate(targets):
+            if index in hosts:
+                results.append((target, slp_results.get(hosts[index]), None))
+                continue
+            if target.source_kind == "external":
+                results.append((target, None, None))
+                continue
+            item = items.get(target.managed_instance)
+            snapshot = self.provider.managed.snapshot(item, include_players=False)
+            reason = (
+                "stopped"
+                if snapshot is None
+                and item
+                and item.get("exists")
+                and item.get("running") is False
+                and not item.get("state_unknown")
+                and item.get("window_online")
+                else None
+            )
+            results.append((target, snapshot, reason))
+        return results
 
     async def _slp_batch(
         self, targets: dict[str, ServerTarget], *, include_players: bool

@@ -7,6 +7,7 @@ from .status_provider import ServerStatusSnapshot
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 MAX_SERVER_NAME_LENGTH = 64
+MAX_STATUS_SERVERS = 20
 MAX_PLAYER_NAMES = 50
 MAX_PLAYER_TEXT_LENGTH = 1500
 MAX_SERVER_IDS_TEXT_LENGTH = 3000
@@ -101,8 +102,7 @@ def format_target(target: ServerTarget) -> str:
     if target.server_id is None:
         test = " [测试服]" if target.is_test else ""
         return f"{target.managed_instance} [未绑定托管服]{test}"
-    managed = " [托管]" if target.source_kind == "managed" else ""
-    return f"[{target.server_id}] {target.name}{managed}"
+    return f"[{target.server_id}] {target.name}"
 
 
 def format_status(
@@ -110,9 +110,12 @@ def format_status(
     status: ServerStatusSnapshot | None,
     *,
     include_players: bool = False,
+    offline_reason: str | None = None,
 ) -> str:
     label = format_target(target)
     if status is None:
+        if offline_reason == "stopped":
+            return f"{label}：未运行"
         return f"{label}：无法取得在线状态"
     text = f"{label}：{status.online_count} 人在线"
     if include_players and status.players:
